@@ -21,8 +21,8 @@ export const courses: Course[] = [
     description: 'HTML structure, semantic tags, forms, accessibility, and practical layout foundations.',
     progress: 82,
     color: 'from-cyan-500 to-blue-600',
-    videoUrl: 'https://youtu.be/wQVMi8F-H38?si=tL7lvRK-LXLgvy4_',
-    lessons: ['Dərs 1', 'Dərs 2', 'Dərs 3', 'Dərs 4', 'Dərs 5', 'Dərs 6'],
+    videoUrl: 'https://youtu.be/9QegfUfzFvg?si=QRN4cLLOPbtsky5H',
+    lessons: ['GITHUB', 'HTML', 'HTML media və semantic tags', 'HTML class, id və form', 'HTML və xarici CSS', 'HTML sual-cavab'],
   },
   {
     id: 'css',
@@ -143,7 +143,7 @@ const reactMaterials = [
 
 export const courseResources: Record<string, CourseResource> = {
   html: {
-    materials: [{ title: 'HTML əsasları — mühazirə və nümunələr', fileName: 'html/html-basics.html' }],
+    materials: [],
     tasks: [
       'Semantik HTML teqlərindən istifadə edərək başlıq, menyu, əsas məzmun və alt hissədən ibarət şəxsi portfolio səhifəsi qur.',
       'Ad, email və mesaj sahələri olan form əlavə et; hər input üçün label yaz.',

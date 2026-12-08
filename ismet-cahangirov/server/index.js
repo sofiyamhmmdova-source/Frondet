@@ -2,7 +2,7 @@ const express = require('express')
 const cors = require('cors')
 const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
-const { v4: uuidv4 } = require('uuid')
+const { randomUUID } = require('node:crypto')
 
 const app = express()
 const PORT = process.env.PORT || 5000
@@ -31,8 +31,8 @@ const courses = [
     description: 'HTML structure, semantic tags, forms, accessibility, and practical layout foundations.',
     progress: 82,
     color: 'from-cyan-500 to-blue-600',
-    videoUrl: 'https://youtu.be/wQVMi8F-H38?si=tL7lvRK-LXLgvy4_',
-    lessons: ['Dərs 1', 'Dərs 2', 'Dərs 3', 'Dərs 4', 'Dərs 5', 'Dərs 6'],
+    videoUrl: 'https://youtu.be/9QegfUfzFvg?si=QRN4cLLOPbtsky5H',
+    lessons: ['GITHUB', 'HTML', 'HTML media və semantic tags', 'HTML class, id və form', 'HTML və xarici CSS', 'HTML sual-cavab'],
   },
   {
     id: 'css',
@@ -144,7 +144,7 @@ app.post('/api/auth/register', (req, res) => {
   }
 
   const newUser = {
-    id: uuidv4(),
+    id: randomUUID(),
     name,
     email,
     password: bcrypt.hashSync(password, 10),

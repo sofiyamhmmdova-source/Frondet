@@ -1,17 +1,30 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { BrowserRouter, NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import type { FetchBaseQueryError } from '@reduxjs/toolkit/query'
 import Editor from '@monaco-editor/react'
-import { ArrowRight, BookOpen, CheckCircle2, Code2, ExternalLink, LogIn, LogOut, Mail, Moon, Play, RotateCcw, ShieldCheck, Sun, UserPlus } from 'lucide-react'
+import { ArrowRight, BookOpen, CheckCircle2, Code2, ExternalLink, LockKeyhole, LogIn, LogOut, Mail, Moon, Play, RotateCcw, ShieldCheck, Sparkles, Sun, UserPlus, UserRound } from 'lucide-react'
 import type { RootState } from './app/store'
 import { logout, setCredentials } from './features/auth/authSlice'
 import { useGetCoursesQuery, useGetDashboardQuery, useLoginMutation, useRegisterMutation } from './features/courses/coursesApi'
 import { courseResources, courses, stats, type Course } from './data/courseData'
+import { htmlLectures } from './data/htmlLectures'
 import lessonCatalog from './data/lessonCatalog.json'
 
 type LessonCatalogCourse = typeof lessonCatalog.courses[number]
 type LessonTopic = LessonCatalogCourse['topics'][number]
 type EditorFile = keyof LessonCatalogCourse['starterCode']
+
+function getRequestErrorMessage(error: FetchBaseQueryError | { message?: string } | undefined) {
+  if (!error) return null
+  if ('status' in error && error.status === 'FETCH_ERROR') {
+    return 'Serverlə əlaqə qurulmadı. Backend serverinin 5000 portunda işlədiyini yoxlayın.'
+  }
+  if ('data' in error && typeof error.data === 'object' && error.data !== null && 'message' in error.data && typeof error.data.message === 'string') {
+    return error.data.message
+  }
+  return 'Sorğu uğursuz oldu. Yenidən cəhd edin.'
+}
 
 function getYoutubeEmbedUrl(videoUrl: string) {
   const url = new URL(videoUrl)
@@ -214,20 +227,47 @@ function CoursesPage({ darkMode }: { darkMode: boolean }) {
             </div>
             <h2 className="mt-4 text-2xl font-bold">{course.title}</h2>
             <p className={darkMode ? 'mt-3 text-slate-300' : 'mt-3 text-slate-600'}>{course.description}</p>
-            <div className="mt-5 grid gap-2 sm:grid-cols-2">
-              {(lessonCatalog.courses.find((item) => item.id === course.id)?.topics ?? []).map((topic) => (
-                <NavLink
-                  key={topic.id}
-                  to={`/ders/${topic.id}`}
-                  className={darkMode
-                    ? 'group flex min-h-12 items-center gap-3 rounded-xl border border-slate-800 px-3 py-2 text-sm hover:border-blue-500 hover:bg-slate-800'
-                    : 'group flex min-h-12 items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-sm hover:border-blue-400 hover:bg-blue-50'}
-                >
-                  <CheckCircle2 size={16} className="shrink-0 text-emerald-500" />
-                  <span className="flex-1">{topic.title}</span>
-                  <ArrowRight size={14} className="shrink-0 text-slate-400 group-hover:text-blue-500" />
-                </NavLink>
-              ))}
+            <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {(lessonCatalog.courses.find((item) => item.id === course.id)?.topics ?? []).map((topic, index) => {
+                const tags = 'tags' in topic && Array.isArray(topic.tags)
+                  ? topic.tags.filter((tag): tag is string => typeof tag === 'string')
+                  : [
+                      course.title,
+                      ...('label' in topic && typeof topic.label === 'string' ? [topic.label] : []),
+                    ]
+
+                return (
+                  <NavLink
+                    key={topic.id}
+                    to={`/ders/${topic.id}`}
+                    className={`${darkMode
+                      ? 'group flex h-full flex-col rounded-2xl border border-slate-700 bg-slate-800/70 p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-blue-500 hover:bg-slate-800 hover:shadow-xl hover:shadow-blue-950/30'
+                      : 'group flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-blue-300 hover:shadow-xl hover:shadow-blue-100'} focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-cyan-500 text-sm font-bold text-white shadow-md shadow-blue-500/20">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                      <div className="flex flex-wrap justify-end gap-2">
+                        {tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className={darkMode
+                              ? 'rounded-full border border-blue-400/20 bg-blue-400/10 px-2.5 py-1 text-[11px] font-semibold text-blue-200'
+                              : 'rounded-full border border-blue-100 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700'}
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <h3 className="mt-5 flex-1 text-lg font-bold leading-7">{topic.title}</h3>
+                    <span className="mt-5 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors group-hover:bg-blue-700">
+                      Dərsə başla <ArrowRight size={16} />
+                    </span>
+                  </NavLink>
+                )
+              })}
             </div>
           </article>
         ))}
@@ -254,6 +294,9 @@ function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; cours
   const [preview, setPreview] = useState('')
   const [checkResult, setCheckResult] = useState<{ results: boolean[]; passed: boolean } | null>(null)
   const files = Object.keys(code) as EditorFile[]
+  const topicVideoUrl = 'videoUrl' in topic ? topic.videoUrl : course.videoUrl
+  const topicLabel = 'label' in topic ? topic.label : null
+  const detailedLecture = 'id' in topic ? htmlLectures[topic.id] : undefined
 
   const runCode = () => {
     const safeStyles = code.css.replace(/<\/style/gi, '<\\/style')
@@ -278,6 +321,7 @@ function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; cours
         <NavLink to="/courses" className="text-sm font-semibold text-blue-500 hover:text-blue-600">← Dərslər siyahısı</NavLink>
         <p className="mt-4 text-sm font-semibold uppercase tracking-[0.2em] text-blue-500">{course.title}</p>
         <h1 className="mt-1 text-3xl font-black sm:text-4xl">{topic.title}</h1>
+        {topicLabel && <p className="mt-2 text-sm font-medium text-slate-500">{topicLabel}</p>}
       </div>
 
       <div className={darkMode ? 'overflow-hidden rounded-3xl border border-slate-800 bg-slate-900' : 'overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-lg'}>
@@ -299,15 +343,73 @@ function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; cours
         </div>
 
         <div id="panel-lecture" role="tabpanel" aria-labelledby="tab-lecture" hidden={activeTab !== 'lecture'} className="space-y-6 p-4 sm:p-6">
-          <article className={darkMode ? 'rounded-2xl bg-slate-800/70 p-4 sm:p-6' : 'rounded-2xl bg-slate-50 p-4 sm:p-6'}>
-            <h2 className="text-xl font-bold">{topic.title}</h2>
-            <p className={darkMode ? 'mt-3 leading-7 text-slate-300' : 'mt-3 leading-7 text-slate-700'}>{topic.lecture}</p>
-          </article>
+          {detailedLecture ? (
+            <article className="space-y-5">
+              <header className={darkMode
+                ? 'overflow-hidden rounded-2xl border border-blue-900/60 bg-gradient-to-br from-slate-800 via-slate-800 to-blue-950/60 p-5 sm:p-7'
+                : 'overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-br from-white via-blue-50 to-cyan-50 p-5 shadow-sm sm:p-7'}
+              >
+                <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+                  <BookOpen size={17} /> Mühazirə
+                </div>
+                <h2 className="mt-3 text-2xl font-black sm:text-3xl">{topic.title}</h2>
+                <p className={darkMode ? 'mt-4 max-w-4xl text-base leading-7 text-slate-300' : 'mt-4 max-w-4xl text-base leading-7 text-slate-700'}>
+                  {detailedLecture.introduction}
+                </p>
+              </header>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                {detailedLecture.sections.map((section, index) => (
+                  <section
+                    key={section.title}
+                    className={darkMode
+                      ? 'rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6'
+                      : 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6'}
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-xs font-bold text-white">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                      <h3 className="pt-1 text-base font-bold leading-6 sm:text-lg">{section.title.replace(/^\d+\.\s*/, '')}</h3>
+                    </div>
+                    <p className={darkMode ? 'mt-4 text-sm leading-7 text-slate-300' : 'mt-4 text-sm leading-7 text-slate-600'}>
+                      {section.content}
+                    </p>
+                    {section.example && (
+                      <pre className="mt-4 overflow-x-auto rounded-xl border border-slate-700 bg-slate-950 p-4 text-xs leading-6 text-cyan-100 sm:text-sm">
+                        <code>{section.example}</code>
+                      </pre>
+                    )}
+                  </section>
+                ))}
+              </div>
+
+              <aside className={darkMode
+                ? 'rounded-2xl border border-emerald-900/70 bg-emerald-950/30 p-5 text-emerald-100'
+                : 'rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950'}
+              >
+                <h3 className="flex items-center gap-2 font-bold">
+                  <CheckCircle2 size={18} className="text-emerald-500" /> Yadda saxla
+                </h3>
+                <p className="mt-2 text-sm leading-7">{detailedLecture.takeaway}</p>
+              </aside>
+            </article>
+          ) : (
+            <article className={darkMode ? 'rounded-2xl bg-slate-800/70 p-4 sm:p-6' : 'rounded-2xl bg-slate-50 p-4 sm:p-6'}>
+              <h2 className="text-xl font-bold">{topic.title}</h2>
+              <p className={darkMode ? 'mt-3 leading-7 text-slate-300' : 'mt-3 leading-7 text-slate-700'}>{topic.lecture}</p>
+            </article>
+          )}
           <section>
-            <h2 className="mb-3 text-lg font-bold">Video dərs</h2>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-bold">Video dərs</h2>
+              <a href={topicVideoUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
+                YouTube-da aç <ExternalLink size={15} />
+              </a>
+            </div>
             <div className="aspect-video overflow-hidden rounded-2xl bg-black">
               <iframe
-                src={getYoutubeEmbedUrl(course.videoUrl)}
+                src={getYoutubeEmbedUrl(topicVideoUrl)}
                 title={`${topic.title} video dərsi`}
                 className="h-full w-full"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -316,7 +418,7 @@ function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; cours
               />
             </div>
           </section>
-          {topic.materialFile && (
+          {'materialFile' in topic && topic.materialFile && (
             <section>
               <h2 className="mb-3 text-lg font-bold">Mühazirə materialı</h2>
               <LectureViewer key={topic.materialFile} material={{ title: topic.title, fileName: topic.materialFile }} />
@@ -723,11 +825,13 @@ function LoginPage({ darkMode }: { darkMode: boolean }) {
   const navigate = useNavigate()
   const dispatch = useDispatch()
   const [form, setForm] = useState({ email: 'admin@ismet.dev', password: 'admin123' })
-  const [login, { isLoading }] = useLoginMutation()
+  const [login, { isLoading, error }] = useLoginMutation()
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    const result = await login(form).unwrap()
+    const response = await login(form)
+    if ('error' in response) return
+    const result = response.data
     dispatch(setCredentials({ token: result.token, user: result.user }))
     navigate(result.user.role === 'admin' ? '/dashboard' : '/courses')
   }
@@ -748,6 +852,7 @@ function LoginPage({ darkMode }: { darkMode: boolean }) {
             <label className="mb-2 block text-sm font-medium">Şifrə</label>
             <input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full rounded-2xl border border-slate-300 bg-transparent px-4 py-3 outline-none ring-0 focus:border-blue-500" type="password" />
           </div>
+          {getRequestErrorMessage(error) && <p role="alert" className="text-sm text-red-500">{getRequestErrorMessage(error)}</p>}
           <button disabled={isLoading} className="w-full rounded-full bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
             {isLoading ? 'Gözləyin...' : 'Daxil ol'}
           </button>
@@ -764,40 +869,130 @@ function RegisterPage({ darkMode }: { darkMode: boolean }) {
   const navigate = useNavigate()
   const dispatch = useDispatch()
   const [form, setForm] = useState({ name: '', email: '', password: '' })
-  const [register, { isLoading }] = useRegisterMutation()
+  const [register, { isLoading, error }] = useRegisterMutation()
+  const inputClass = darkMode
+    ? 'w-full rounded-xl border border-slate-700 bg-slate-950/60 py-3 pl-11 pr-4 text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-blue-400 focus:ring-4 focus:ring-blue-500/10'
+    : 'w-full rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-4 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10'
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    const result = await register(form).unwrap()
+    const response = await register(form)
+    if ('error' in response) return
+    const result = response.data
     dispatch(setCredentials({ token: result.token, user: result.user }))
     navigate('/courses')
   }
 
   return (
-    <div className="mx-auto max-w-xl">
-      <form onSubmit={submit} className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-8 shadow-2xl' : 'rounded-3xl border border-slate-200 bg-white p-8 shadow-2xl'}>
-        <div className="mb-6 flex items-center gap-3">
-          <UserPlus className="text-blue-500" size={28} />
-          <h1 className="text-3xl font-black">Qeydiyyat</h1>
-        </div>
-        <div className="space-y-5">
-          <div>
-            <label className="mb-2 block text-sm font-medium">Ad və soyad</label>
-            <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full rounded-2xl border border-slate-300 bg-transparent px-4 py-3 outline-none ring-0 focus:border-blue-500" type="text" />
+    <div className="mx-auto max-w-5xl">
+      <div className={darkMode
+        ? 'grid overflow-hidden rounded-[2rem] border border-slate-800 bg-slate-900 shadow-2xl shadow-slate-950/30 lg:grid-cols-[0.9fr_1.1fr]'
+        : 'grid overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-2xl shadow-slate-200/70 lg:grid-cols-[0.9fr_1.1fr]'}
+      >
+        <aside className="relative flex min-h-64 flex-col justify-between overflow-hidden bg-gradient-to-br from-blue-700 via-blue-600 to-cyan-500 p-7 text-white sm:p-10 lg:min-h-[610px]">
+          <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full border-[40px] border-white/10" />
+          <div aria-hidden="true" className="pointer-events-none absolute -bottom-28 -left-20 h-72 w-72 rounded-full bg-cyan-300/20 blur-2xl" />
+          <div className="relative">
+            <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-white/20 bg-white/10 shadow-lg backdrop-blur">
+              <Sparkles size={23} />
+            </span>
+            <p className="mt-8 text-sm font-bold uppercase tracking-[0.2em] text-blue-100">İsmet Cahangirov Academy</p>
+            <h1 className="mt-3 max-w-sm text-3xl font-black leading-tight sm:text-4xl">Yeni bacarıqlarına bu gün başla.</h1>
+            <p className="mt-4 max-w-md leading-7 text-blue-50">
+              Öyrənmə yolunu qur, praktiki tapşırıqları həll et və inkişafını addım-addım gör.
+            </p>
           </div>
-          <div>
-            <label className="mb-2 block text-sm font-medium">Email</label>
-            <input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full rounded-2xl border border-slate-300 bg-transparent px-4 py-3 outline-none ring-0 focus:border-blue-500" type="email" />
+          <ul className="relative mt-8 space-y-3 text-sm font-medium text-blue-50">
+            {['Video dərslər və mühazirələr', 'Brauzerdə praktiki kod redaktoru', 'HTML, CSS, JavaScript və daha çox'].map((benefit) => (
+              <li key={benefit} className="flex items-center gap-3">
+                <CheckCircle2 size={17} className="shrink-0 text-cyan-200" />
+                {benefit}
+              </li>
+            ))}
+          </ul>
+        </aside>
+
+        <form onSubmit={submit} className="p-6 sm:p-10 lg:p-12">
+          <div className="mb-8">
+            <span className={darkMode
+              ? 'inline-flex items-center gap-2 rounded-full bg-blue-400/10 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-blue-300'
+              : 'inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-blue-700'}
+            >
+              <UserPlus size={14} /> Pulsuz hesab
+            </span>
+            <h2 className="mt-4 text-3xl font-black tracking-tight">Hesabını yarat</h2>
+            <p className={darkMode ? 'mt-2 text-sm text-slate-400' : 'mt-2 text-sm text-slate-500'}>
+              Məlumatlarını daxil et və öyrənməyə başla.
+            </p>
           </div>
-          <div>
-            <label className="mb-2 block text-sm font-medium">Şifrə</label>
-            <input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full rounded-2xl border border-slate-300 bg-transparent px-4 py-3 outline-none ring-0 focus:border-blue-500" type="password" />
+
+          <div className="space-y-5">
+            <div>
+              <label htmlFor="register-name" className="mb-2 block text-sm font-semibold">Ad və soyad</label>
+              <div className="relative">
+                <UserRound size={18} aria-hidden="true" className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  id="register-name"
+                  name="name"
+                  autoComplete="name"
+                  required
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  className={inputClass}
+                  type="text"
+                  placeholder="Məsələn, Aysel Məmmədova"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="register-email" className="mb-2 block text-sm font-semibold">Email</label>
+              <div className="relative">
+                <Mail size={18} aria-hidden="true" className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  id="register-email"
+                  name="email"
+                  autoComplete="email"
+                  required
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  className={inputClass}
+                  type="email"
+                  placeholder="sen@example.com"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="register-password" className="mb-2 block text-sm font-semibold">Şifrə</label>
+              <div className="relative">
+                <LockKeyhole size={18} aria-hidden="true" className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  id="register-password"
+                  name="new-password"
+                  autoComplete="new-password"
+                  required
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  className={inputClass}
+                  type="password"
+                  placeholder="Şifrənizi daxil edin"
+                />
+              </div>
+              <p className="mt-2 text-xs text-slate-500">Hesabınızı qorumaq üçün güclü şifrə seçin.</p>
+            </div>
+            {getRequestErrorMessage(error) && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">{getRequestErrorMessage(error)}</p>}
+            <button
+              disabled={isLoading}
+              className="group inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-5 py-3 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:-translate-y-0.5 hover:from-blue-700 hover:to-cyan-600 hover:shadow-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isLoading ? 'Qeydiyyat edilir...' : <>Hesab yarat <ArrowRight size={18} className="transition-transform group-hover:translate-x-1" /></>}
+            </button>
           </div>
-          <button disabled={isLoading} className="w-full rounded-full bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
-            {isLoading ? 'Qeydiyyat edilir...' : 'Hesab yarat'}
-          </button>
-        </div>
-      </form>
+
+          <p className={darkMode ? 'mt-7 border-t border-slate-800 pt-6 text-center text-sm text-slate-400' : 'mt-7 border-t border-slate-100 pt-6 text-center text-sm text-slate-500'}>
+            Artıq hesabınız var? <NavLink to="/login" className="font-bold text-blue-500 transition hover:text-blue-600">Daxil olun</NavLink>
+          </p>
+        </form>
+      </div>
     </div>
   )
 }
