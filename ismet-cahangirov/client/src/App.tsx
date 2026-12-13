@@ -1,331 +1,933 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useDispatch, useSelector } from 'react-redux'
-import { BrowserRouter, NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
-import type { FetchBaseQueryError } from '@reduxjs/toolkit/query'
-import Editor from '@monaco-editor/react'
-import { ArrowRight, BookOpen, CheckCircle2, Code2, ExternalLink, LockKeyhole, LogIn, LogOut, Mail, Moon, Play, RotateCcw, ShieldCheck, Sparkles, Sun, UserPlus, UserRound } from 'lucide-react'
-import type { RootState } from './app/store'
-import { logout, setCredentials } from './features/auth/authSlice'
-import { useGetCoursesQuery, useGetDashboardQuery, useLoginMutation, useRegisterMutation } from './features/courses/coursesApi'
-import { courseResources, courses, stats, type Course } from './data/courseData'
-import { htmlLectures } from './data/htmlLectures'
-import lessonCatalog from './data/lessonCatalog.json'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { useDispatch, useSelector } from "react-redux";
+import {
+  BrowserRouter,
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
+import type { FetchBaseQueryError } from "@reduxjs/toolkit/query";
+import Editor from "@monaco-editor/react";
+import {
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  Code2,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Languages,
+  LockKeyhole,
+  LogIn,
+  LogOut,
+  Mail,
+  Menu,
+  Moon,
+  Play,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  UserPlus,
+  UserRound,
+  X,
+} from "lucide-react";
+import type { RootState } from "./app/store";
+import { logout, setCredentials } from "./features/auth/authSlice";
+import {
+  useGetCoursesQuery,
+  useGetDashboardQuery,
+  useLoginMutation,
+  useRegisterMutation,
+} from "./features/courses/coursesApi";
+import { courseResources, courses, type Course } from "./data/courseData";
+import { htmlLectures } from "./data/htmlLectures";
+import lessonCatalog from "./data/lessonCatalog.json";
+import { translate, type Language } from "./data/translations";
 
-type LessonCatalogCourse = typeof lessonCatalog.courses[number]
-type LessonTopic = LessonCatalogCourse['topics'][number]
-type EditorFile = keyof LessonCatalogCourse['starterCode']
+type LessonCatalogCourse = (typeof lessonCatalog.courses)[number];
+type LessonTopic = LessonCatalogCourse["topics"][number];
+type EditorFile = keyof LessonCatalogCourse["starterCode"];
+type LanguageContextValue = {
+  language: Language;
+  setLanguage: (language: Language) => void;
+};
 
-function getRequestErrorMessage(error: FetchBaseQueryError | { message?: string } | undefined) {
-  if (!error) return null
-  if ('status' in error && error.status === 'FETCH_ERROR') {
-    return 'Serverlə əlaqə qurulmadı. Backend serverinin 5000 portunda işlədiyini yoxlayın.'
+const LanguageContext = createContext<LanguageContextValue | null>(null);
+
+function useLanguage() {
+  const context = useContext(LanguageContext);
+  if (!context) throw new Error("LanguageContext is missing");
+  return context;
+}
+
+function useTranslator() {
+  const { language } = useLanguage();
+  return (text: string) => translate(language, text);
+}
+
+function getRequestErrorMessage(
+  error: FetchBaseQueryError | { message?: string } | undefined,
+) {
+  if (!error) return null;
+  if ("status" in error && error.status === "FETCH_ERROR") {
+    return "Serverlə əlaqə qurulmadı. Backend serverinin 5000 portunda işlədiyini yoxlayın.";
   }
-  if ('data' in error && typeof error.data === 'object' && error.data !== null && 'message' in error.data && typeof error.data.message === 'string') {
-    return error.data.message
+  if (
+    "data" in error &&
+    typeof error.data === "object" &&
+    error.data !== null &&
+    "message" in error.data &&
+    typeof error.data.message === "string"
+  ) {
+    return error.data.message;
   }
-  return 'Sorğu uğursuz oldu. Yenidən cəhd edin.'
+  return "Sorğu uğursuz oldu. Yenidən cəhd edin.";
 }
 
 function getYoutubeEmbedUrl(videoUrl: string) {
-  const url = new URL(videoUrl)
-  const videoId = url.hostname === 'youtu.be'
-    ? url.pathname.slice(1)
-    : ['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)
-      ? url.searchParams.get('v')
-      : null
+  const url = new URL(videoUrl);
+  const videoId =
+    url.hostname === "youtu.be"
+      ? url.pathname.slice(1)
+      : ["youtube.com", "www.youtube.com", "m.youtube.com"].includes(
+            url.hostname,
+          )
+        ? url.searchParams.get("v")
+        : null;
 
   if (!videoId || !/^[\w-]{11}$/.test(videoId)) {
-    throw new Error(`Unsupported YouTube video URL: ${videoUrl}`)
+    throw new Error(`Unsupported YouTube video URL: ${videoUrl}`);
   }
 
-  return `https://www.youtube-nocookie.com/embed/${videoId}`
+  return `https://www.youtube-nocookie.com/embed/${videoId}`;
 }
 
 function App() {
-  const [darkMode, setDarkMode] = useState(false)
-  const auth = useSelector((state: RootState) => state.auth)
+  const [darkMode, setDarkMode] = useState(false);
+  const [language, setLanguage] = useState<Language>(() => {
+    const savedLanguage = window.localStorage.getItem("site-language");
+    return savedLanguage === "en" || savedLanguage === "ru"
+      ? savedLanguage
+      : "az";
+  });
+  const auth = useSelector((state: RootState) => state.auth);
+
+  useEffect(() => {
+    window.localStorage.setItem("site-language", language);
+    document.documentElement.lang = language;
+  }, [language]);
 
   return (
     <BrowserRouter>
-      <div className={darkMode ? 'dark min-h-screen bg-slate-950 text-white' : 'min-h-screen bg-slate-50 text-slate-900'}>
-        <div className={darkMode ? 'min-h-screen bg-slate-950 text-slate-100' : 'min-h-screen bg-white text-slate-900'}>
-          <AppLayout darkMode={darkMode} setDarkMode={setDarkMode} user={auth.user} />
+      <LanguageContext.Provider value={{ language, setLanguage }}>
+        <div
+          className={
+            darkMode
+              ? "dark min-h-screen bg-[#171916] text-slate-100"
+              : "min-h-screen bg-[#f7f8f6] text-[#20211f]"
+          }>
+          <AppLayout
+            darkMode={darkMode}
+            setDarkMode={setDarkMode}
+            user={auth.user}
+          />
         </div>
-      </div>
+      </LanguageContext.Provider>
     </BrowserRouter>
-  )
+  );
 }
 
-function AppLayout({ darkMode, setDarkMode, user }: { darkMode: boolean; setDarkMode: (value: boolean) => void; user: RootState['auth']['user'] }) {
-  const dispatch = useDispatch()
+function AppLayout({
+  darkMode,
+  setDarkMode,
+  user,
+}: {
+  darkMode: boolean;
+  setDarkMode: (value: boolean) => void;
+  user: RootState["auth"]["user"];
+}) {
+  const dispatch = useDispatch();
+  const { language, setLanguage } = useLanguage();
+  const t = (text: string) => translate(language, text);
+  const { pathname } = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const lessonTopics = lessonCatalog.courses.flatMap((course) =>
+    course.topics.flatMap((topic) =>
+      "id" in topic ? [{ id: topic.id, title: topic.title }] : [],
+    ),
+  );
+  const currentTopicId = pathname.startsWith("/ders/")
+    ? pathname.split("/")[2]
+    : undefined;
+  const currentTopicIndex = lessonTopics.findIndex(
+    (topic) => topic.id === currentTopicId,
+  );
+  const nextTopic =
+    currentTopicIndex < 0
+      ? lessonTopics.find((topic) => topic.id === "html-structure")
+      : lessonTopics[currentTopicIndex + 1];
+  const nextLessonPath = nextTopic ? `/ders/${nextTopic.id}` : "/courses";
+  const nextLessonTitle = nextTopic
+    ? `${t("Növbəti dərs")}: ${t(nextTopic.title)}`
+    : t("Bütün dərslər");
   const navClass = ({ isActive }: { isActive: boolean }) =>
-    `px-4 py-2 rounded-full text-sm font-medium transition ${
-      isActive ? 'bg-blue-600 text-white shadow-md' : darkMode ? 'text-slate-200 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
-    }`
+    `rounded-md px-3 py-2 text-sm font-medium transition ${
+      isActive
+        ? darkMode
+          ? "bg-white text-[#20211f]"
+          : "bg-[#20211f] text-white"
+        : darkMode
+          ? "text-slate-200 hover:bg-slate-800"
+          : "text-slate-700 hover:bg-slate-200/70"
+    }`;
 
   return (
     <>
-      <header className={darkMode ? 'border-b border-slate-800 bg-slate-900/80 backdrop-blur' : 'border-b border-slate-200 bg-white/80 backdrop-blur'}>
+      <header
+        className={
+          darkMode
+            ? "border-b border-slate-800 bg-[#171916]"
+            : "border-b border-slate-200 bg-white"
+        }>
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
           <NavLink to="/" className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-cyan-500 font-black text-white shadow-lg shadow-blue-500/30">
+            <div className="flex h-10 w-10 items-center justify-center rounded-md bg-[#d95f3c] font-serif text-xl font-bold text-white">
               İ
             </div>
             <div>
-              <p className="text-lg font-bold tracking-tight">İsmet Cahangirov</p>
-              <p className={darkMode ? 'text-xs text-slate-400' : 'text-xs text-slate-500'}>Academy</p>
+              <p className="text-lg font-bold tracking-tight">
+                İsmet Cahangirov
+              </p>
+              <p
+                className={
+                  darkMode ? "text-xs text-slate-400" : "text-xs text-slate-500"
+                }>
+                {t("Frontend dərsləri")}
+              </p>
             </div>
           </NavLink>
 
-          <nav className="hidden items-center gap-1 md:flex">
-            <NavLink to="/" className={navClass}>Ana səhifə</NavLink>
-            <NavLink to="/courses" className={navClass}>Dərslər</NavLink>
-            <NavLink to="/about" className={navClass}>Haqqımızda</NavLink>
-            <NavLink to="/contact" className={navClass}>Əlaqə</NavLink>
-            {user?.role === 'admin' && <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>}
+          <nav
+            aria-label={t("Əsas naviqasiya")}
+            className="hidden items-center gap-1 md:flex">
+            <NavLink to="/" className={navClass}>
+              {t("Ana səhifə")}
+            </NavLink>
+            <NavLink to="/courses" className={navClass}>
+              {t("Dərslər")}
+            </NavLink>
+            <NavLink to="/about" className={navClass}>
+              {t("Haqqında")}
+            </NavLink>
+            {user?.role === "admin" && (
+              <NavLink to="/dashboard" className={navClass}>
+                Dashboard
+              </NavLink>
+            )}
           </nav>
 
           <div className="flex items-center gap-3">
             <button
               type="button"
+              onClick={() => setMenuOpen(!menuOpen)}
+              className={`flex h-10 w-10 items-center justify-center rounded-md border md:hidden ${darkMode ? "border-slate-700 text-slate-100" : "border-slate-300 text-slate-800"}`}
+              aria-label={menuOpen ? t("Menyunu bağla") : t("Menyunu aç")}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-navigation">
+              {menuOpen ? <X size={18} /> : <Menu size={18} />}
+            </button>
+            <button
+              type="button"
               onClick={() => setDarkMode(!darkMode)}
-              className={`flex h-10 w-10 items-center justify-center rounded-full border ${darkMode ? 'border-slate-700 bg-slate-800 text-yellow-300' : 'border-slate-200 bg-slate-100 text-slate-700'}`}
-              aria-label="Toggle theme"
-            >
+              className={`flex h-10 w-10 items-center justify-center rounded-md border ${darkMode ? "border-slate-700 bg-slate-800 text-yellow-300" : "border-slate-200 bg-slate-100 text-slate-700"}`}
+              aria-label={t("Mövzunu dəyiş")}
+              title={t("Mövzunu dəyiş")}>
               {darkMode ? <Sun size={18} /> : <Moon size={18} />}
             </button>
             {user ? (
               <button
                 type="button"
                 onClick={() => dispatch(logout())}
-                className="inline-flex items-center gap-2 rounded-full bg-red-500 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-red-600"
-              >
-                <LogOut size={16} /> Çıxış
+                className="inline-flex items-center gap-2 rounded-md bg-[#20211f] px-3 py-2 text-sm font-semibold text-white hover:bg-black">
+                <LogOut size={16} /> {t("Çıxış")}
               </button>
             ) : (
-              <NavLink to="/login" className="inline-flex items-center gap-2 rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-blue-700">
-                <LogIn size={16} /> Giriş
+              <NavLink
+                to="/login"
+                className="hidden items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100 sm:inline-flex">
+                <LogIn size={16} /> {t("Giriş")}
               </NavLink>
             )}
+            <label className="sr-only" htmlFor="language-select">
+              {t("Dil")}
+            </label>
+            <div className="flex h-10 items-center gap-1 rounded-md border border-slate-300 px-2 text-slate-700 dark:border-slate-700 dark:text-slate-200">
+              <Languages size={16} aria-hidden="true" />
+              <select
+                id="language-select"
+                aria-label={t("Dil")}
+                value={language}
+                onChange={(event) =>
+                  setLanguage(event.target.value as Language)
+                }
+                className="h-full cursor-pointer bg-transparent text-sm font-semibold outline-none">
+                <option value="az">AZ</option>
+                <option value="en">EN</option>
+                <option value="ru">RU</option>
+              </select>
+            </div>
           </div>
         </div>
+        {menuOpen && (
+          <nav
+            id="mobile-navigation"
+            aria-label={t("Mobil naviqasiya")}
+            className="grid gap-1 border-t border-slate-200 px-4 py-3 md:hidden">
+            <NavLink
+              to="/"
+              onClick={() => setMenuOpen(false)}
+              className={navClass}>
+              {t("Ana səhifə")}
+            </NavLink>
+            <NavLink
+              to="/courses"
+              onClick={() => setMenuOpen(false)}
+              className={navClass}>
+              {t("Dərslər")}
+            </NavLink>
+            <NavLink
+              to="/about"
+              onClick={() => setMenuOpen(false)}
+              className={navClass}>
+              {t("Haqqında")}
+            </NavLink>
+            {!user && (
+              <NavLink
+                to="/login"
+                onClick={() => setMenuOpen(false)}
+                className={navClass}>
+                {t("Giriş")}
+              </NavLink>
+            )}
+          </nav>
+        )}
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      <main className="mx-auto min-h-[70vh] max-w-7xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
         <Routes>
           <Route path="/" element={<HomePage darkMode={darkMode} />} />
-          <Route path="/courses" element={<CoursesPage darkMode={darkMode} />} />
-          <Route path="/courses/:courseId" element={<CourseLessonPage darkMode={darkMode} />} />
-          <Route path="/courses/:courseId/lessons/:lessonIndex" element={<CourseLessonPage darkMode={darkMode} />} />
-          <Route path="/ders/:id" element={<LessonTopicPage darkMode={darkMode} />} />
+          <Route
+            path="/courses"
+            element={<CoursesPage darkMode={darkMode} />}
+          />
+          <Route
+            path="/courses/:courseId"
+            element={<CourseLessonPage darkMode={darkMode} />}
+          />
+          <Route
+            path="/courses/:courseId/lessons/:lessonIndex"
+            element={<CourseLessonPage darkMode={darkMode} />}
+          />
+          <Route
+            path="/ders/:id"
+            element={<LessonTopicPage darkMode={darkMode} />}
+          />
           <Route path="/about" element={<AboutPage darkMode={darkMode} />} />
-          <Route path="/contact" element={<ContactPage darkMode={darkMode} />} />
+          <Route
+            path="/contact"
+            element={<ContactPage darkMode={darkMode} />}
+          />
           <Route path="/login" element={<LoginPage darkMode={darkMode} />} />
-          <Route path="/register" element={<RegisterPage darkMode={darkMode} />} />
-          <Route path="/dashboard" element={user?.role === 'admin' ? <DashboardPage darkMode={darkMode} /> : <Navigate to="/login" replace />} />
+          <Route
+            path="/register"
+            element={<RegisterPage darkMode={darkMode} />}
+          />
+          <Route
+            path="/dashboard"
+            element={
+              user?.role === "admin" ? (
+                <DashboardPage darkMode={darkMode} />
+              ) : (
+                <Navigate to="/login" replace />
+              )
+            }
+          />
         </Routes>
       </main>
+      <section
+        className={
+          darkMode ? "border-t border-slate-800" : "border-t border-slate-200"
+        }>
+        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-7 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
+          <div>
+            <p className="text-xs font-semibold uppercase text-[#d95f3c]">
+              {t("Davam et")}
+            </p>
+            <p className="mt-1 text-lg font-semibold">
+              {nextTopic ? t(nextTopic.title) : t("Dərslərin siyahısı")}
+            </p>
+          </div>
+          <NavLink
+            to={nextLessonPath}
+            className="inline-flex min-h-11 items-center justify-center gap-2 self-start rounded-md bg-[#d95f3c] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#bd4d2e] sm:self-auto">
+            {nextLessonTitle} <ArrowRight size={17} />
+          </NavLink>
+        </div>
+      </section>
+      <footer
+        className={
+          darkMode
+            ? "border-t border-slate-800 text-slate-400"
+            : "border-t border-slate-200 text-slate-600"
+        }>
+        <div className="mx-auto max-w-7xl px-4 py-5 text-sm sm:px-6 lg:px-8">
+          {t("© 2026 İsmet Cahangirov | Frontend dərsi üçün hazırlanıb")}
+        </div>
+      </footer>
     </>
-  )
+  );
 }
 
 function HomePage({ darkMode }: { darkMode: boolean }) {
-  const { data: courseData } = useGetCoursesQuery(undefined)
-  const list = courseData ?? courses
+  const t = useTranslator();
+  const { data: courseData } = useGetCoursesQuery(undefined);
+  const list = courseData ?? courses;
+  const lessonPlan = [
+    {
+      topicId: "html-structure",
+      course: "HTML",
+      title: "Sənədin quruluşu",
+      duration: "15 dəq",
+    },
+    {
+      topicId: "html-semantic",
+      course: "HTML",
+      title: "Semantik teqlər",
+      duration: "20 dəq",
+    },
+    {
+      topicId: "css-foundations",
+      course: "CSS",
+      title: "Font, fon və rəng",
+      duration: "15 dəq",
+    },
+    {
+      topicId: "css-box-model",
+      course: "CSS",
+      title: "Box Model və Position",
+      duration: "20 dəq",
+    },
+  ];
 
   return (
-    <div className="space-y-12">
-      <section className="grid items-center gap-8 rounded-3xl bg-gradient-to-br from-blue-600 via-cyan-500 to-indigo-700 p-8 text-white shadow-2xl shadow-blue-500/20 lg:grid-cols-[1.2fr_0.8fr] lg:p-12">
+    <div className="space-y-16 py-2 sm:space-y-20 sm:py-4">
+      <section className="grid items-center gap-10 lg:grid-cols-[0.95fr_1.05fr] lg:gap-16">
         <div className="space-y-6">
-          <span className="inline-flex rounded-full border border-white/30 bg-white/10 px-3 py-1 text-sm font-medium text-blue-50">
-            Frontend + Backend Learning Platform
-          </span>
-          <div className="space-y-4">
-            <h1 className="text-4xl font-black tracking-tight md:text-5xl">İsmet Cahangirov</h1>
-            <p className="max-w-xl text-base text-blue-50 md:text-lg">
-              HTML, CSS, JavaScript, React, TypeScript və backend təcrübəsi ilə real dünya layihələrə hazırlanan interaktiv öyrənmə platforması.
-            </p>
+          <p className="text-sm font-semibold text-[#d95f3c]">
+            {t("HTML · CSS · JavaScript")}
+          </p>
+          <h1 className="max-w-xl font-serif text-4xl font-bold leading-tight sm:text-5xl">
+            {t("İlk səhifəni HTML ilə qur.")}
+          </h1>
+          <p
+            className={
+              darkMode
+                ? "max-w-xl text-base leading-7 text-slate-300"
+                : "max-w-xl text-base leading-7 text-slate-600"
+            }>
+            {t(
+              "HTML sənədinin strukturunu yarat, CSS ilə görünüşünü dəyiş və nəticəni brauzerdə yoxla. Kataloqda",
+            )}{" "}
+            {list.length}{" "}
+            {t("kurs var; HTML planı sənədin quruluşundan başlayır.")}
+          </p>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+            <NavLink
+              to="/ders/html-structure"
+              className="inline-flex min-h-12 items-center gap-2 rounded-md bg-[#d95f3c] px-5 py-3 font-semibold text-white transition hover:bg-[#bd4d2e]">
+              {t("Dərsə başla")} <ArrowRight size={18} />
+            </NavLink>
+            <NavLink
+              to="/courses"
+              className={
+                darkMode
+                  ? "font-semibold text-slate-200 underline decoration-slate-500 underline-offset-4"
+                  : "font-semibold text-slate-800 underline decoration-slate-400 underline-offset-4"
+              }>
+              {t("Bütün dərslər")}
+            </NavLink>
           </div>
-          <div className="flex flex-wrap gap-4">
-            <a href="/courses" className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-3 font-semibold text-blue-700 transition hover:bg-slate-100">
-              Dərslərə başla <ArrowRight size={18} />
-            </a>
-            <a href="/register" className="inline-flex items-center gap-2 rounded-full border border-white/40 bg-transparent px-5 py-3 font-semibold text-white transition hover:bg-white/10">
-              <UserPlus size={18} /> Qeydiyyat
-            </a>
-          </div>
+          <p
+            className={
+              darkMode ? "text-sm text-slate-400" : "text-sm text-slate-500"
+            }>
+            {list.length} {t("kurs · başlanğıcdan React və TypeScript-ə")}
+          </p>
         </div>
 
-        <div className="rounded-3xl border border-white/20 bg-slate-900/20 p-6 backdrop-blur-sm">
-          <div className="grid gap-4 sm:grid-cols-2">
-            {stats.map((stat) => (
-              <div key={stat.label} className="rounded-2xl border border-white/15 bg-white/5 p-4">
-                <p className="text-2xl font-extrabold">{stat.value}</p>
-                <p className="mt-1 text-sm text-blue-100">{stat.label}</p>
-              </div>
-            ))}
+        <div className="overflow-hidden rounded-lg border border-slate-300 bg-[#20211f] text-white shadow-xl shadow-slate-900/10">
+          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3 text-sm">
+            <span className="font-semibold">{t("Düymə nümunəsi")}</span>
+            <span className="text-slate-400">HTML + CSS</span>
+          </div>
+          <div className="grid gap-0 sm:grid-cols-2">
+            <div className="border-b border-white/10 p-4 sm:border-b-0 sm:border-r">
+              <p className="mb-3 text-xs text-slate-400">index.html</p>
+              <pre className="overflow-x-auto text-xs leading-6 text-emerald-200">
+                <code>
+                  {'<button class="lesson-button">\n  Sına\n</button>'}
+                </code>
+              </pre>
+            </div>
+            <div className="p-4">
+              <p className="mb-3 text-xs text-slate-400">style.css</p>
+              <pre className="overflow-x-auto text-xs leading-6 text-sky-200">
+                <code>
+                  {
+                    ".lesson-button {\n  background: #d95f3c;\n  color: white;\n  padding: 12px 18px;\n  border: 0;\n}"
+                  }
+                </code>
+              </pre>
+            </div>
+          </div>
+          <div className="flex min-h-24 items-center justify-center border-t border-white/10 bg-white px-4">
+            <button
+              type="button"
+              className="rounded-sm bg-[#d95f3c] px-[18px] py-3 text-sm font-semibold text-white">
+              Sına
+            </button>
           </div>
         </div>
       </section>
 
-      <section className="space-y-6">
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.22em] text-blue-500">Kurslar</p>
-            <h2 className="mt-2 text-3xl font-extrabold">Öyrənməyə hazır dərslər</h2>
-          </div>
+      <section className="grid gap-10 lg:grid-cols-[1.2fr_0.8fr] lg:gap-16">
+        <div>
+          <p className="text-sm font-semibold text-[#d95f3c]">
+            {t("DƏRS PLANI")}
+          </p>
+          <h2 className="mt-2 font-serif text-3xl font-bold">
+            {t("Mövzular və müddət")}
+          </h2>
+          <ol
+            className={
+              darkMode
+                ? "mt-6 divide-y divide-slate-800 border-y border-slate-800"
+                : "mt-6 divide-y divide-slate-200 border-y border-slate-200"
+            }>
+            {lessonPlan.map((lesson, index) => (
+              <li key={lesson.topicId}>
+                <NavLink
+                  to={`/ders/${lesson.topicId}`}
+                  className="group flex min-h-16 items-center gap-4 py-3">
+                  <span className="font-mono text-sm text-[#d95f3c]">
+                    0{index + 1}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={
+                        darkMode
+                          ? "block text-xs text-slate-400"
+                          : "block text-xs text-slate-500"
+                      }>
+                      {t(lesson.course)}
+                    </span>
+                    <span className="mt-1 block font-semibold group-hover:text-[#bd4d2e]">
+                      {t(lesson.title)}
+                    </span>
+                  </span>
+                  <span
+                    className={
+                      darkMode
+                        ? "whitespace-nowrap text-sm text-slate-400"
+                        : "whitespace-nowrap text-sm text-slate-500"
+                    }>
+                    {t(lesson.duration)}
+                  </span>
+                  <ArrowRight
+                    size={16}
+                    className="hidden text-[#d95f3c] group-hover:block"
+                  />
+                </NavLink>
+              </li>
+            ))}
+          </ol>
         </div>
 
-        <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-          {list.map((course: Course) => (
-            <article key={course.id} className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-5 shadow-lg' : 'rounded-3xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/50'}>
-              <div className={`mb-4 h-2 rounded-full bg-gradient-to-r ${course.color}`} />
-              <div className="mb-4 flex items-center justify-between">
-                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">{course.level}</span>
-                <span className="text-sm font-medium text-blue-500">{course.duration}</span>
-              </div>
-              <h3 className="text-2xl font-bold">{course.title}</h3>
-              <p className={darkMode ? 'mt-3 text-sm text-slate-300' : 'mt-3 text-sm text-slate-600'}>{course.description}</p>
-              <div className="mt-5 flex items-center justify-between text-sm text-slate-500">
-                <span>{course.category}</span>
-                <span>{course.progress}%</span>
-              </div>
-              <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200">
-                <div className={`h-full rounded-full bg-gradient-to-r ${course.color}`} style={{ width: `${course.progress}%` }} />
-              </div>
-              <div className="mt-5 flex items-center justify-between">
-                <span className="text-sm text-slate-500">{course.lessons.length} lesson</span>
-                <NavLink to="/courses" className="inline-flex items-center gap-2 rounded-full bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700">
-                  Bax <ArrowRight size={14} />
-                </NavLink>
-              </div>
-            </article>
-          ))}
+        <aside
+          className={
+            darkMode
+              ? "self-start border-l-4 border-[#8da47b] bg-[#222720] p-5 sm:p-6"
+              : "self-start border-l-4 border-[#718b5e] bg-[#edf1e9] p-5 sm:p-6"
+          }>
+          <p className="font-serif text-xl font-bold">
+            {t("Bu gün nə öyrənəcəksən")}
+          </p>
+          <ul className="mt-4 space-y-3 text-sm leading-6">
+            <li className="flex gap-3">
+              <CheckCircle2
+                size={17}
+                className="mt-1 shrink-0 text-[#718b5e]"
+              />{" "}
+              {t("HTML sənədinin əsas hissələrini qurmağı")}
+            </li>
+            <li className="flex gap-3">
+              <CheckCircle2
+                size={17}
+                className="mt-1 shrink-0 text-[#718b5e]"
+              />{" "}
+              {t("Semantik teqlərin nə üçün istifadə olunduğunu")}
+            </li>
+            <li className="flex gap-3">
+              <CheckCircle2
+                size={17}
+                className="mt-1 shrink-0 text-[#718b5e]"
+              />{" "}
+              {t("Sadə düyməyə CSS tətbiq etməyi")}
+            </li>
+          </ul>
+        </aside>
+      </section>
+
+      <section>
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-[#d95f3c]">
+              {t("TƏDRİS İSTİQAMƏTLƏRİ")}
+            </p>
+            <h2 className="mt-2 font-serif text-3xl font-bold">
+              {t("Kod yaz, nəticəni gör")}
+            </h2>
+          </div>
+          <NavLink
+            to="/courses"
+            className="text-sm font-semibold underline decoration-slate-400 underline-offset-4">
+            {t("Kursların hamısı")}{" "}
+            <ArrowRight className="ml-1 inline" size={15} />
+          </NavLink>
         </div>
+        <div className="grid gap-6 lg:grid-cols-12 lg:items-stretch">
+          <article
+            className={
+              darkMode
+                ? "border border-slate-700 bg-slate-900 p-6 sm:p-8 lg:col-span-5"
+                : "border border-slate-200 bg-white p-6 sm:p-8 lg:col-span-5"
+            }>
+            <p className="font-mono text-sm text-[#d95f3c]">
+              {t("01 / STRUKTUR")}
+            </p>
+            <h3 className="mt-5 font-serif text-3xl font-bold">HTML</h3>
+            <p
+              className={
+                darkMode
+                  ? "mt-3 max-w-sm leading-7 text-slate-300"
+                  : "mt-3 max-w-sm leading-7 text-slate-600"
+              }>
+              {t(
+                "Başlıq, mətn, keçid və semantik bölmələrlə səhifənin skeletini yarat.",
+              )}
+            </p>
+            <NavLink
+              to="/ders/html-structure"
+              className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#d95f3c]">
+              {t("HTML dərsinə keç")} <ArrowRight size={16} />
+            </NavLink>
+          </article>
+          <article
+            className={
+              darkMode
+                ? "border-y border-slate-700 py-6 lg:col-span-3 lg:border-y-0 lg:border-l lg:px-6"
+                : "border-y border-slate-200 py-6 lg:col-span-3 lg:border-y-0 lg:border-l lg:px-6"
+            }>
+            <p className="font-mono text-sm text-[#718b5e]">
+              {t("02 / DÜZÜLÜŞ")}
+            </p>
+            <h3 className="mt-5 font-serif text-3xl font-bold">CSS</h3>
+            <p
+              className={
+                darkMode
+                  ? "mt-3 leading-7 text-slate-300"
+                  : "mt-3 leading-7 text-slate-600"
+              }>
+              {t("Rəng, boşluq və Flexbox ilə elementləri nizama sal.")}
+            </p>
+            <NavLink
+              to="/ders/css-foundations"
+              className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#d95f3c]">
+              {t("CSS dərsinə keç")} <ArrowRight size={16} />
+            </NavLink>
+          </article>
+          <article className="bg-[#20211f] p-6 text-white sm:p-8 lg:col-span-4">
+            <p className="font-mono text-sm text-[#e2a38e]">
+              {t("03 / İNTERAKTİVLİK")}
+            </p>
+            <h3 className="mt-5 font-serif text-3xl font-bold">JavaScript</h3>
+            <pre className="mt-4 overflow-x-auto text-xs leading-6 text-emerald-200">
+              <code>
+                {
+                  "button.addEventListener('click', () => {\n  console.log('Klikləndi')\n})"
+                }
+              </code>
+            </pre>
+            <NavLink
+              to="/courses"
+              className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-white underline decoration-white/50 underline-offset-4">
+              {t("JavaScript kursuna bax")} <ArrowRight size={16} />
+            </NavLink>
+          </article>
+        </div>
+      </section>
+
+      <section
+        className={
+          darkMode
+            ? "border-t border-slate-800 pt-6"
+            : "border-t border-slate-200 pt-6"
+        }>
+        <p
+          className={
+            darkMode
+              ? "text-sm leading-6 text-slate-400"
+              : "text-sm leading-6 text-slate-500"
+          }>
+          {t(
+            "İsmet Cahangirov tərəfindən hazırlanıb. Bu sayt Frontend dərsi üçündür.",
+          )}
+        </p>
       </section>
     </div>
-  )
+  );
 }
 
 function CoursesPage({ darkMode }: { darkMode: boolean }) {
-  const { data } = useGetCoursesQuery(undefined)
-  const list = data ?? courses
+  const t = useTranslator();
+  const { data } = useGetCoursesQuery(undefined);
+  const list = data ?? courses;
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-center gap-3">
-        <BookOpen className="text-blue-500" size={28} />
-        <h1 className="text-3xl font-black">Dərslər siyahısı</h1>
-      </div>
+    <div className="space-y-12">
+      <header className="max-w-3xl">
+        <p className="text-sm font-semibold text-[#d95f3c]">
+          HTML · CSS · JAVASCRIPT · REACT
+        </p>
+        <h1 className="mt-2 font-serif text-4xl font-bold">
+          {t("Kurs proqramı")}
+        </h1>
+        <p
+          className={
+            darkMode
+              ? "mt-3 leading-7 text-slate-300"
+              : "mt-3 leading-7 text-slate-600"
+          }>
+          {list.length}{" "}
+          {t(
+            "kurs üzrə mühazirələrə keç, mövzuları ardıcıllıqla öyrən və hər dərsdə kodu sına.",
+          )}
+        </p>
+      </header>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="space-y-12">
         {list.map((course: Course) => (
-          <article key={course.id} className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-6' : 'rounded-3xl border border-slate-200 bg-white p-6 shadow-lg shadow-slate-200/50'}>
-            <div className="flex items-center justify-between gap-3">
-              <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold uppercase tracking-[0.2em] text-blue-700">{course.category}</span>
-              <span className="text-sm font-medium text-slate-500">{course.duration}</span>
-            </div>
-            <h2 className="mt-4 text-2xl font-bold">{course.title}</h2>
-            <p className={darkMode ? 'mt-3 text-slate-300' : 'mt-3 text-slate-600'}>{course.description}</p>
-            <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {(lessonCatalog.courses.find((item) => item.id === course.id)?.topics ?? []).map((topic, index) => {
-                const tags = 'tags' in topic && Array.isArray(topic.tags)
-                  ? topic.tags.filter((tag): tag is string => typeof tag === 'string')
-                  : [
-                      course.title,
-                      ...('label' in topic && typeof topic.label === 'string' ? [topic.label] : []),
-                    ]
+          <section
+            key={course.id}
+            className={
+              darkMode
+                ? "border-t border-slate-700 pt-6"
+                : "border-t border-slate-200 pt-6"
+            }>
+            <header className="flex flex-wrap items-start justify-between gap-4">
+              <div className="max-w-3xl">
+                <p className="text-xs font-semibold uppercase text-[#d95f3c]">
+                  {t(course.category)}
+                </p>
+                <h2 className="mt-2 font-serif text-3xl font-bold">
+                  {t(course.title)}
+                </h2>
+                <p
+                  className={
+                    darkMode
+                      ? "mt-2 leading-6 text-slate-300"
+                      : "mt-2 leading-6 text-slate-600"
+                  }>
+                  {t(course.description)}
+                </p>
+              </div>
+              <span
+                className={
+                  darkMode
+                    ? "whitespace-nowrap pt-1 text-sm text-slate-400"
+                    : "whitespace-nowrap pt-1 text-sm text-slate-500"
+                }>
+                {t(course.duration)}
+              </span>
+            </header>
 
-                return (
+            <ol className="mt-5 grid gap-x-10 sm:grid-cols-2">
+              {(
+                lessonCatalog.courses.find((item) => item.id === course.id)
+                  ?.topics ?? []
+              ).map((topic, index) => (
+                <li
+                  key={topic.id}
+                  className={
+                    darkMode
+                      ? "border-b border-slate-800"
+                      : "border-b border-slate-200"
+                  }>
                   <NavLink
-                    key={topic.id}
                     to={`/ders/${topic.id}`}
-                    className={`${darkMode
-                      ? 'group flex h-full flex-col rounded-2xl border border-slate-700 bg-slate-800/70 p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-blue-500 hover:bg-slate-800 hover:shadow-xl hover:shadow-blue-950/30'
-                      : 'group flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-blue-300 hover:shadow-xl hover:shadow-blue-100'} focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-cyan-500 text-sm font-bold text-white shadow-md shadow-blue-500/20">
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
-                      <div className="flex flex-wrap justify-end gap-2">
-                        {tags.map((tag) => (
-                          <span
-                            key={tag}
-                            className={darkMode
-                              ? 'rounded-full border border-blue-400/20 bg-blue-400/10 px-2.5 py-1 text-[11px] font-semibold text-blue-200'
-                              : 'rounded-full border border-blue-100 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700'}
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    <h3 className="mt-5 flex-1 text-lg font-bold leading-7">{topic.title}</h3>
-                    <span className="mt-5 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors group-hover:bg-blue-700">
-                      Dərsə başla <ArrowRight size={16} />
+                    className="group flex min-h-16 items-center gap-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d95f3c]">
+                    <span className="font-mono text-sm text-[#d95f3c]">
+                      {String(index + 1).padStart(2, "0")}
                     </span>
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={
+                          darkMode
+                            ? "block text-xs text-slate-400"
+                            : "block text-xs text-slate-500"
+                        }>
+                        {"label" in topic && typeof topic.label === "string"
+                          ? t(topic.label)
+                          : t(course.title)}
+                      </span>
+                      <span className="mt-1 block font-semibold group-hover:text-[#d95f3c]">
+                        {t(topic.title)}
+                      </span>
+                    </span>
+                    <ArrowRight
+                      size={17}
+                      className="shrink-0 text-[#d95f3c] transition-transform group-hover:translate-x-1"
+                    />
                   </NavLink>
-                )
-              })}
-            </div>
-          </article>
+                </li>
+              ))}
+            </ol>
+          </section>
         ))}
       </div>
     </div>
-  )
+  );
 }
 
 function LessonTopicPage({ darkMode }: { darkMode: boolean }) {
-  const { id } = useParams()
+  const { id } = useParams();
   const entry = lessonCatalog.courses
     .flatMap((course) => course.topics.map((topic) => ({ course, topic })))
-    .find((item) => item.topic.id === id)
+    .find((item) => item.topic.id === id);
 
-  if (!entry) return <Navigate to="/courses" replace />
+  if (!entry) return <Navigate to="/courses" replace />;
 
-  return <LessonWorkspace key={entry.topic.id} darkMode={darkMode} course={entry.course} topic={entry.topic} />
+  return (
+    <LessonWorkspace
+      key={entry.topic.id}
+      darkMode={darkMode}
+      course={entry.course}
+      topic={entry.topic}
+    />
+  );
 }
 
-function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; course: LessonCatalogCourse; topic: LessonTopic }) {
-  const [activeTab, setActiveTab] = useState<'lecture' | 'editor' | 'task'>('lecture')
-  const [code, setCode] = useState<Record<EditorFile, string>>({ ...course.starterCode })
-  const [activeFile, setActiveFile] = useState<EditorFile>('html')
-  const [preview, setPreview] = useState('')
-  const [checkResult, setCheckResult] = useState<{ results: boolean[]; passed: boolean } | null>(null)
-  const files = Object.keys(code) as EditorFile[]
-  const topicVideoUrl = 'videoUrl' in topic ? topic.videoUrl : course.videoUrl
-  const topicLabel = 'label' in topic ? topic.label : null
-  const detailedLecture = 'id' in topic ? htmlLectures[topic.id] : undefined
+function LessonWorkspace({
+  darkMode,
+  course,
+  topic,
+}: {
+  darkMode: boolean;
+  course: LessonCatalogCourse;
+  topic: LessonTopic;
+}) {
+  const t = useTranslator();
+  const [activeTab, setActiveTab] = useState<"lecture" | "editor" | "task">(
+    "lecture",
+  );
+  const [code, setCode] = useState<Record<EditorFile, string>>({
+    ...course.starterCode,
+  });
+  const [activeFile, setActiveFile] = useState<EditorFile>("html");
+  const [preview, setPreview] = useState("");
+  const [checkResult, setCheckResult] = useState<{
+    results: boolean[];
+    passed: boolean;
+  } | null>(null);
+  const files = Object.keys(code) as EditorFile[];
+  const topicVideoUrl = "videoUrl" in topic ? topic.videoUrl : course.videoUrl;
+  const topicLabel = "label" in topic ? topic.label : null;
+  const detailedLecture = "id" in topic ? htmlLectures[topic.id] : undefined;
 
   const runCode = () => {
-    const safeStyles = code.css.replace(/<\/style/gi, '<\\/style')
-    const safeScript = code.javascript.replace(/<\/script/gi, '<\\/script')
-    setPreview(`<!doctype html><html lang="az"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${safeStyles}</style></head><body>${code.html}<script>${safeScript}</script></body></html>`)
-  }
+    const safeStyles = code.css.replace(/<\/style/gi, "<\\/style");
+    const safeScript = code.javascript.replace(/<\/script/gi, "<\\/script");
+    setPreview(
+      `<!doctype html><html lang="az"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${safeStyles}</style></head><body>${code.html}<script>${safeScript}</script></body></html>`,
+    );
+  };
 
   const checkTask = () => {
-    const results = topic.checks.map((check) => code[check.file as EditorFile].toLowerCase().includes(check.contains.toLowerCase()))
-    setCheckResult({ results, passed: results.every(Boolean) })
-  }
+    const results = topic.checks.map((check) =>
+      code[check.file as EditorFile]
+        .toLowerCase()
+        .includes(check.contains.toLowerCase()),
+    );
+    setCheckResult({ results, passed: results.every(Boolean) });
+  };
 
-  const tabs: { id: 'lecture' | 'editor' | 'task'; title: string; icon: typeof BookOpen }[] = [
-    { id: 'lecture', title: 'Mühazirə', icon: BookOpen },
-    { id: 'editor', title: 'Kod redaktoru', icon: Code2 },
-    { id: 'task', title: 'Tapşırıq', icon: CheckCircle2 },
-  ]
+  const tabs: {
+    id: "lecture" | "editor" | "task";
+    title: string;
+    icon: typeof BookOpen;
+  }[] = [
+    { id: "lecture", title: "Mühazirə", icon: BookOpen },
+    { id: "editor", title: "Kod redaktoru", icon: Code2 },
+    { id: "task", title: "Tapşırıq", icon: CheckCircle2 },
+  ];
 
   return (
     <div className="space-y-6">
       <div>
-        <NavLink to="/courses" className="text-sm font-semibold text-blue-500 hover:text-blue-600">← Dərslər siyahısı</NavLink>
-        <p className="mt-4 text-sm font-semibold uppercase tracking-[0.2em] text-blue-500">{course.title}</p>
-        <h1 className="mt-1 text-3xl font-black sm:text-4xl">{topic.title}</h1>
-        {topicLabel && <p className="mt-2 text-sm font-medium text-slate-500">{topicLabel}</p>}
+        <NavLink
+          to="/courses"
+          className="text-sm font-semibold text-blue-500 hover:text-blue-600">
+          ← {t("Dərslərin siyahısı")}
+        </NavLink>
+        <p className="mt-4 text-sm font-semibold uppercase tracking-[0.2em] text-blue-500">
+          {t(course.title)}
+        </p>
+        <h1 className="mt-1 text-3xl font-black sm:text-4xl">
+          {t(topic.title)}
+        </h1>
+        {topicLabel && (
+          <p className="mt-2 text-sm font-medium text-slate-500">
+            {t(topicLabel)}
+          </p>
+        )}
       </div>
 
-      <div className={darkMode ? 'overflow-hidden rounded-3xl border border-slate-800 bg-slate-900' : 'overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-lg'}>
-        <div role="tablist" aria-label={`${topic.title} dərs bölmələri`} className={darkMode ? 'grid grid-cols-3 border-b border-slate-800 bg-slate-950/40' : 'grid grid-cols-3 border-b border-slate-200 bg-slate-50'}>
+      <div
+        className={
+          darkMode
+            ? "overflow-hidden rounded-3xl border border-slate-800 bg-slate-900"
+            : "overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-lg"
+        }>
+        <div
+          role="tablist"
+          aria-label={`${t(topic.title)} ${t("dərs bölmələri")}`}
+          className={
+            darkMode
+              ? "grid grid-cols-3 border-b border-slate-800 bg-slate-950/40"
+              : "grid grid-cols-3 border-b border-slate-200 bg-slate-50"
+          }>
           {tabs.map(({ id: tabId, title, icon: Icon }) => (
             <button
               key={tabId}
@@ -335,25 +937,38 @@ function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; cours
               aria-selected={activeTab === tabId}
               aria-controls={`panel-${tabId}`}
               onClick={() => setActiveTab(tabId)}
-              className={`flex min-h-14 items-center justify-center gap-2 border-b-2 px-2 py-3 text-center text-xs font-semibold transition sm:text-sm ${activeTab === tabId ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500 hover:text-blue-500'}`}
-            >
-              <Icon size={17} /> {title}
+              className={`flex min-h-14 items-center justify-center gap-2 border-b-2 px-2 py-3 text-center text-xs font-semibold transition sm:text-sm ${activeTab === tabId ? "border-blue-500 text-blue-600 dark:text-blue-400" : "border-transparent text-slate-500 hover:text-blue-500"}`}>
+              <Icon size={17} /> {t(title)}
             </button>
           ))}
         </div>
 
-        <div id="panel-lecture" role="tabpanel" aria-labelledby="tab-lecture" hidden={activeTab !== 'lecture'} className="space-y-6 p-4 sm:p-6">
+        <div
+          id="panel-lecture"
+          role="tabpanel"
+          aria-labelledby="tab-lecture"
+          hidden={activeTab !== "lecture"}
+          className="space-y-6 p-4 sm:p-6">
           {detailedLecture ? (
             <article className="space-y-5">
-              <header className={darkMode
-                ? 'overflow-hidden rounded-2xl border border-blue-900/60 bg-gradient-to-br from-slate-800 via-slate-800 to-blue-950/60 p-5 sm:p-7'
-                : 'overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-br from-white via-blue-50 to-cyan-50 p-5 shadow-sm sm:p-7'}
-              >
+              <header
+                className={
+                  darkMode
+                    ? "overflow-hidden rounded-2xl border border-blue-900/60 bg-gradient-to-br from-slate-800 via-slate-800 to-blue-950/60 p-5 sm:p-7"
+                    : "overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-br from-white via-blue-50 to-cyan-50 p-5 shadow-sm sm:p-7"
+                }>
                 <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
-                  <BookOpen size={17} /> Mühazirə
+                  <BookOpen size={17} /> {t("Mühazirə")}
                 </div>
-                <h2 className="mt-3 text-2xl font-black sm:text-3xl">{topic.title}</h2>
-                <p className={darkMode ? 'mt-4 max-w-4xl text-base leading-7 text-slate-300' : 'mt-4 max-w-4xl text-base leading-7 text-slate-700'}>
+                <h2 className="mt-3 text-2xl font-black sm:text-3xl">
+                  {topic.title}
+                </h2>
+                <p
+                  className={
+                    darkMode
+                      ? "mt-4 max-w-4xl text-base leading-7 text-slate-300"
+                      : "mt-4 max-w-4xl text-base leading-7 text-slate-700"
+                  }>
                   {detailedLecture.introduction}
                 </p>
               </header>
@@ -362,17 +977,25 @@ function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; cours
                 {detailedLecture.sections.map((section, index) => (
                   <section
                     key={section.title}
-                    className={darkMode
-                      ? 'rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6'
-                      : 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6'}
-                  >
+                    className={
+                      darkMode
+                        ? "rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6"
+                        : "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+                    }>
                     <div className="flex items-start gap-3">
                       <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-xs font-bold text-white">
-                        {String(index + 1).padStart(2, '0')}
+                        {String(index + 1).padStart(2, "0")}
                       </span>
-                      <h3 className="pt-1 text-base font-bold leading-6 sm:text-lg">{section.title.replace(/^\d+\.\s*/, '')}</h3>
+                      <h3 className="pt-1 text-base font-bold leading-6 sm:text-lg">
+                        {section.title.replace(/^\d+\.\s*/, "")}
+                      </h3>
                     </div>
-                    <p className={darkMode ? 'mt-4 text-sm leading-7 text-slate-300' : 'mt-4 text-sm leading-7 text-slate-600'}>
+                    <p
+                      className={
+                        darkMode
+                          ? "mt-4 text-sm leading-7 text-slate-300"
+                          : "mt-4 text-sm leading-7 text-slate-600"
+                      }>
                       {section.content}
                     </p>
                     {section.example && (
@@ -384,33 +1007,54 @@ function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; cours
                 ))}
               </div>
 
-              <aside className={darkMode
-                ? 'rounded-2xl border border-emerald-900/70 bg-emerald-950/30 p-5 text-emerald-100'
-                : 'rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950'}
-              >
+              <aside
+                className={
+                  darkMode
+                    ? "rounded-2xl border border-emerald-900/70 bg-emerald-950/30 p-5 text-emerald-100"
+                    : "rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950"
+                }>
                 <h3 className="flex items-center gap-2 font-bold">
-                  <CheckCircle2 size={18} className="text-emerald-500" /> Yadda saxla
+                  <CheckCircle2 size={18} className="text-emerald-500" />{" "}
+                  {t("Yadda saxla")}
                 </h3>
-                <p className="mt-2 text-sm leading-7">{detailedLecture.takeaway}</p>
+                <p className="mt-2 text-sm leading-7">
+                  {detailedLecture.takeaway}
+                </p>
               </aside>
             </article>
           ) : (
-            <article className={darkMode ? 'rounded-2xl bg-slate-800/70 p-4 sm:p-6' : 'rounded-2xl bg-slate-50 p-4 sm:p-6'}>
+            <article
+              className={
+                darkMode
+                  ? "rounded-2xl bg-slate-800/70 p-4 sm:p-6"
+                  : "rounded-2xl bg-slate-50 p-4 sm:p-6"
+              }>
               <h2 className="text-xl font-bold">{topic.title}</h2>
-              <p className={darkMode ? 'mt-3 leading-7 text-slate-300' : 'mt-3 leading-7 text-slate-700'}>{topic.lecture}</p>
+              <p
+                className={
+                  darkMode
+                    ? "mt-3 leading-7 text-slate-300"
+                    : "mt-3 leading-7 text-slate-700"
+                }>
+                {topic.lecture}
+              </p>
             </article>
           )}
           <section>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-lg font-bold">Video dərs</h2>
-              <a href={topicVideoUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
-                YouTube-da aç <ExternalLink size={15} />
+              <h2 className="text-lg font-bold">{t("Video dərs")}</h2>
+              <a
+                href={topicVideoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
+                {t("YouTube-da aç")} <ExternalLink size={15} />
               </a>
             </div>
             <div className="aspect-video overflow-hidden rounded-2xl bg-black">
               <iframe
                 src={getYoutubeEmbedUrl(topicVideoUrl)}
-                title={`${topic.title} video dərsi`}
+                title={`${t(topic.title)} ${t("Video dərs")}`}
                 className="h-full w-full"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 referrerPolicy="strict-origin-when-cross-origin"
@@ -418,22 +1062,37 @@ function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; cours
               />
             </div>
           </section>
-          {'materialFile' in topic && topic.materialFile && (
+          {"materialFile" in topic && topic.materialFile && (
             <section>
-              <h2 className="mb-3 text-lg font-bold">Mühazirə materialı</h2>
-              <LectureViewer key={topic.materialFile} material={{ title: topic.title, fileName: topic.materialFile }} />
+              <h2 className="mb-3 text-lg font-bold">
+                {t("Mühazirə materialı")}
+              </h2>
+              <LectureViewer
+                key={topic.materialFile}
+                material={{ title: topic.title, fileName: topic.materialFile }}
+              />
             </section>
           )}
         </div>
 
-        <div id="panel-editor" role="tabpanel" aria-labelledby="tab-editor" hidden={activeTab !== 'editor'} className="space-y-4 p-3 sm:p-5">
+        <div
+          id="panel-editor"
+          role="tabpanel"
+          aria-labelledby="tab-editor"
+          hidden={activeTab !== "editor"}
+          className="space-y-4 p-3 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-bold">VS Code tipli redaktor</h2>
-              <p className="text-xs text-slate-500">HTML, CSS və JavaScript kodunu yazıb nəticəni işə sal.</p>
+              <h2 className="font-bold">{t("VS Code tipli redaktor")}</h2>
+              <p className="text-xs text-slate-500">
+                {t("HTML, CSS və JavaScript kodunu yazıb nəticəni işə sal.")}
+              </p>
             </div>
-            <button type="button" onClick={runCode} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">
-              <Play size={16} /> İşə sal
+            <button
+              type="button"
+              onClick={runCode}
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">
+              <Play size={16} /> {t("İşə sal")}
             </button>
           </div>
           <div className="overflow-hidden rounded-xl border border-slate-700">
@@ -443,109 +1102,198 @@ function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; cours
                   key={file}
                   type="button"
                   onClick={() => setActiveFile(file)}
-                  className={`shrink-0 border-r border-slate-700 px-4 py-2 font-mono text-xs ${activeFile === file ? 'border-t-2 border-t-blue-400 bg-[#1e1e1e] text-white' : 'text-slate-400 hover:text-white'}`}
-                >
-                  {file === 'javascript' ? 'script.js' : file === 'css' ? 'style.css' : 'index.html'}
+                  className={`shrink-0 border-r border-slate-700 px-4 py-2 font-mono text-xs ${activeFile === file ? "border-t-2 border-t-blue-400 bg-[#1e1e1e] text-white" : "text-slate-400 hover:text-white"}`}>
+                  {file === "javascript"
+                    ? "script.js"
+                    : file === "css"
+                      ? "style.css"
+                      : "index.html"}
                 </button>
               ))}
             </div>
             <Editor
               height="min(52vh, 480px)"
-              language={activeFile === 'javascript' ? 'javascript' : activeFile}
+              language={activeFile === "javascript" ? "javascript" : activeFile}
               theme="vs-dark"
               value={code[activeFile]}
               onChange={(value) => {
-                setCode((current) => ({ ...current, [activeFile]: value ?? '' }))
-                setCheckResult(null)
+                setCode((current) => ({
+                  ...current,
+                  [activeFile]: value ?? "",
+                }));
+                setCheckResult(null);
               }}
               options={{
                 automaticLayout: true,
                 minimap: { enabled: false },
                 fontSize: 13,
                 scrollBeyondLastLine: false,
-                wordWrap: 'on',
+                wordWrap: "on",
                 padding: { top: 12 },
               }}
             />
           </div>
           <section className="overflow-hidden rounded-xl border border-slate-700 bg-white">
-            <h3 className="border-b border-slate-200 bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">Nəticə</h3>
-            {preview
-              ? <iframe title={`${topic.title} kod nəticəsi`} sandbox="allow-scripts" srcDoc={preview} className="h-72 w-full" />
-              : <p className="p-6 text-sm text-slate-500">Nəticəni görmək üçün “İşə sal” düyməsinə bas.</p>}
+            <h3 className="border-b border-slate-200 bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">
+              {t("Nəticə")}
+            </h3>
+            {preview ? (
+              <iframe
+                title={`${t(topic.title)} ${t("Nəticə")}`}
+                sandbox="allow-scripts"
+                srcDoc={preview}
+                className="h-72 w-full"
+              />
+            ) : (
+              <p className="p-6 text-sm text-slate-500">
+                {t("Nəticəni görmək üçün “İşə sal” düyməsinə bas.")}
+              </p>
+            )}
           </section>
         </div>
 
-        <div id="panel-task" role="tabpanel" aria-labelledby="tab-task" hidden={activeTab !== 'task'} className="space-y-5 p-4 sm:p-6">
-          <section className={darkMode ? 'rounded-2xl border border-slate-800 bg-slate-800/70 p-5' : 'rounded-2xl border border-slate-200 bg-slate-50 p-5'}>
-            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-blue-500">Tapşırıq</p>
+        <div
+          id="panel-task"
+          role="tabpanel"
+          aria-labelledby="tab-task"
+          hidden={activeTab !== "task"}
+          className="space-y-5 p-4 sm:p-6">
+          <section
+            className={
+              darkMode
+                ? "rounded-2xl border border-slate-800 bg-slate-800/70 p-5"
+                : "rounded-2xl border border-slate-200 bg-slate-50 p-5"
+            }>
+            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-blue-500">
+              {t("Tapşırıq")}
+            </p>
             <h2 className="mt-2 text-xl font-bold">{topic.title}</h2>
-            <p className={darkMode ? 'mt-3 leading-7 text-slate-300' : 'mt-3 leading-7 text-slate-700'}>{topic.task}</p>
+            <p
+              className={
+                darkMode
+                  ? "mt-3 leading-7 text-slate-300"
+                  : "mt-3 leading-7 text-slate-700"
+              }>
+              {topic.task}
+            </p>
           </section>
           <div className="space-y-3">
-            <h3 className="font-semibold">Yoxlama meyarları</h3>
+            <h3 className="font-semibold">{t("Yoxlama meyarları")}</h3>
             {topic.checks.map((check, index) => (
-              <div key={`${check.file}-${check.contains}`} className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                {checkResult
-                  ? <CheckCircle2 size={18} className={checkResult.results[index] ? 'mt-0.5 shrink-0 text-emerald-500' : 'mt-0.5 shrink-0 text-slate-400'} />
-                  : <span className="mt-0.5 h-[18px] w-[18px] shrink-0 rounded-full border border-slate-400" />}
+              <div
+                key={`${check.file}-${check.contains}`}
+                className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                {checkResult ? (
+                  <CheckCircle2
+                    size={18}
+                    className={
+                      checkResult.results[index]
+                        ? "mt-0.5 shrink-0 text-emerald-500"
+                        : "mt-0.5 shrink-0 text-slate-400"
+                    }
+                  />
+                ) : (
+                  <span className="mt-0.5 h-[18px] w-[18px] shrink-0 rounded-full border border-slate-400" />
+                )}
                 <span className="text-sm">{check.label}</span>
               </div>
             ))}
           </div>
           {checkResult && (
-            <p role="status" className={`rounded-xl p-4 text-sm font-semibold ${checkResult.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
-              {checkResult.passed ? 'Əla! Bütün yoxlama meyarları yerinə yetirildi.' : 'Bəzi meyarlar hələ tamamlanmayıb. Kodu düzəldib yenidən yoxla.'}
+            <p
+              role="status"
+              className={`rounded-xl p-4 text-sm font-semibold ${checkResult.passed ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>
+              {checkResult.passed
+                ? t("Əla! Bütün yoxlama meyarları yerinə yetirildi.")
+                : t(
+                    "Bəzi meyarlar hələ tamamlanmayıb. Kodu düzəldib yenidən yoxla.",
+                  )}
             </p>
           )}
           <div className="flex flex-wrap gap-3">
-            <button type="button" onClick={checkTask} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
-              <CheckCircle2 size={16} /> Tapşırığı yoxla
+            <button
+              type="button"
+              onClick={checkTask}
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
+              <CheckCircle2 size={16} /> {t("Tapşırığı yoxla")}
             </button>
-            <button type="button" onClick={() => setActiveTab('editor')} className={darkMode ? 'rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold hover:bg-slate-800' : 'rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50'}>
-              Kod redaktoruna keç
+            <button
+              type="button"
+              onClick={() => setActiveTab("editor")}
+              className={
+                darkMode
+                  ? "rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold hover:bg-slate-800"
+                  : "rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50"
+              }>
+              {t("Kod redaktoruna keç")}
             </button>
           </div>
         </div>
       </div>
     </div>
-  )
+  );
 }
 
 function CourseLessonPage({ darkMode }: { darkMode: boolean }) {
-  const { courseId, lessonIndex } = useParams()
-  const { data } = useGetCoursesQuery(undefined)
-  const course = (data ?? courses).find((item: Course) => item.id === courseId)
-  const resources = course ? courseResources[course.id] ?? { materials: [], tasks: [] } : { materials: [], tasks: [] }
+  const t = useTranslator();
+  const { courseId, lessonIndex } = useParams();
+  const { data } = useGetCoursesQuery(undefined);
+  const course = (data ?? courses).find((item: Course) => item.id === courseId);
+  const resources = course
+    ? (courseResources[course.id] ?? { materials: [], tasks: [] })
+    : { materials: [], tasks: [] };
 
-  if (!course) return <Navigate to="/courses" replace />
+  if (!course) return <Navigate to="/courses" replace />;
 
-  const selectedIndex = lessonIndex === undefined ? -1 : Number(lessonIndex)
-  const selectedMaterial = Number.isInteger(selectedIndex) && selectedIndex >= 0 && selectedIndex < resources.materials.length
-    ? resources.materials[selectedIndex]
-    : undefined
+  const selectedIndex = lessonIndex === undefined ? -1 : Number(lessonIndex);
+  const selectedMaterial =
+    Number.isInteger(selectedIndex) &&
+    selectedIndex >= 0 &&
+    selectedIndex < resources.materials.length
+      ? resources.materials[selectedIndex]
+      : undefined;
 
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center gap-4">
         <div>
-          <NavLink to="/courses" className="text-sm font-semibold text-blue-500 hover:text-blue-600">← Bütün dərslər</NavLink>
-          <h1 className="mt-3 text-3xl font-black">{course.title} dərsi</h1>
-          <p className={darkMode ? 'mt-2 text-slate-300' : 'mt-2 text-slate-600'}>{course.description}</p>
+          <NavLink
+            to="/courses"
+            className="text-sm font-semibold text-blue-500 hover:text-blue-600">
+            ← {t("Bütün dərslər")}
+          </NavLink>
+          <h1 className="mt-3 text-3xl font-black">
+            {t(course.title)} {t("dərsi")}
+          </h1>
+          <p
+            className={
+              darkMode ? "mt-2 text-slate-300" : "mt-2 text-slate-600"
+            }>
+            {t(course.description)}
+          </p>
         </div>
       </div>
 
-      <section className={darkMode ? 'overflow-hidden rounded-3xl border border-slate-800 bg-slate-900 p-4 sm:p-6' : 'overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-lg sm:p-6'}>
+      <section
+        className={
+          darkMode
+            ? "overflow-hidden rounded-3xl border border-slate-800 bg-slate-900 p-4 sm:p-6"
+            : "overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-lg sm:p-6"
+        }>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold">Video dərs</h2>
-          <a href={course.videoUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
-            YouTube-da aç <ExternalLink size={15} />
+          <h2 className="text-xl font-bold">{t("Video dərs")}</h2>
+          <a
+            href={course.videoUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
+            {t("YouTube-da aç")} <ExternalLink size={15} />
           </a>
         </div>
         <div className="aspect-video overflow-hidden rounded-2xl bg-black">
           <iframe
             src={getYoutubeEmbedUrl(course.videoUrl)}
-            title={`${course.title} video dərsi`}
+            title={`${t(course.title)} ${t("Video dərs")}`}
             className="h-full w-full"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             referrerPolicy="strict-origin-when-cross-origin"
@@ -554,12 +1302,19 @@ function CourseLessonPage({ darkMode }: { darkMode: boolean }) {
         </div>
       </section>
 
-      <section className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-6' : 'rounded-3xl border border-slate-200 bg-white p-6 shadow-lg'}>
+      <section
+        className={
+          darkMode
+            ? "rounded-3xl border border-slate-800 bg-slate-900 p-6"
+            : "rounded-3xl border border-slate-200 bg-white p-6 shadow-lg"
+        }>
         <div className="flex items-center gap-3">
           <BookOpen className="text-blue-500" size={24} />
           <div>
-            <h2 className="text-xl font-bold">Dərslər və mühazirələr</h2>
-            <p className="text-sm text-slate-500">İstədiyiniz dərsi seçin — ardıcıllıq məcburi deyil.</p>
+            <h2 className="text-xl font-bold">{t("Dərslər və mühazirələr")}</h2>
+            <p className="text-sm text-slate-500">
+              {t("İstədiyiniz dərsi seçin — ardıcıllıq məcburi deyil.")}
+            </p>
           </div>
         </div>
         {resources.materials.length ? (
@@ -568,11 +1323,12 @@ function CourseLessonPage({ darkMode }: { darkMode: boolean }) {
               {resources.materials.map((material, index) => (
                 <NavLink
                   key={material.fileName}
-                  aria-pressed={selectedMaterial?.fileName === material.fileName}
+                  aria-pressed={
+                    selectedMaterial?.fileName === material.fileName
+                  }
                   to={`/courses/${course.id}/lessons/${index}`}
-                  className={`${darkMode ? 'border-slate-700 bg-slate-800 hover:border-blue-500' : 'border-slate-200 bg-slate-50 hover:border-blue-400'} flex items-center justify-between gap-3 rounded-2xl border p-4 text-left ${selectedMaterial?.fileName === material.fileName ? 'ring-2 ring-blue-500' : ''}`}
-                >
-                  <span className="font-semibold">{material.title}</span>
+                  className={`${darkMode ? "border-slate-700 bg-slate-800 hover:border-blue-500" : "border-slate-200 bg-slate-50 hover:border-blue-400"} flex items-center justify-between gap-3 rounded-2xl border p-4 text-left ${selectedMaterial?.fileName === material.fileName ? "ring-2 ring-blue-500" : ""}`}>
+                  <span className="font-semibold">{t(material.title)}</span>
                   <BookOpen size={18} className="shrink-0 text-blue-500" />
                 </NavLink>
               ))}
@@ -580,29 +1336,43 @@ function CourseLessonPage({ darkMode }: { darkMode: boolean }) {
             {selectedMaterial && (
               <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
                 <div className="border-b border-slate-200 bg-slate-50 px-4 py-3 font-semibold text-slate-800">
-                  {selectedMaterial.title}
+                  {t(selectedMaterial.title)}
                 </div>
-                <LectureViewer key={selectedMaterial.fileName} material={selectedMaterial} />
+                <LectureViewer
+                  key={selectedMaterial.fileName}
+                  material={selectedMaterial}
+                />
               </div>
             )}
             {!selectedMaterial && (
-              <p className={darkMode ? 'rounded-xl bg-slate-800 p-4 text-sm text-slate-300' : 'rounded-xl bg-slate-50 p-4 text-sm text-slate-600'}>
-                Açmaq istədiyiniz dərsi yuxarıdakı siyahıdan seçin.
+              <p
+                className={
+                  darkMode
+                    ? "rounded-xl bg-slate-800 p-4 text-sm text-slate-300"
+                    : "rounded-xl bg-slate-50 p-4 text-sm text-slate-600"
+                }>
+                {t("Açmaq istədiyiniz dərsi yuxarıdakı siyahıdan seçin.")}
               </p>
             )}
           </div>
         ) : (
-          <p className="mt-4 text-sm text-slate-500">Bu kurs üçün mühazirə faylı hələ əlavə edilməyib.</p>
+          <p className="mt-4 text-sm text-slate-500">
+            {t("Bu kurs üçün mühazirə faylı hələ əlavə edilməyib.")}
+          </p>
         )}
       </section>
 
-      <section id="code-editor" className="overflow-hidden rounded-3xl border border-slate-700 bg-[#1e1e1e] text-slate-100 shadow-xl">
+      <section
+        id="code-editor"
+        className="overflow-hidden rounded-3xl border border-slate-700 bg-[#1e1e1e] text-slate-100 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 bg-[#252526] px-5 py-4">
           <div className="flex items-center gap-3">
             <Code2 size={21} className="text-blue-400" />
             <div>
-              <h2 className="font-bold">Brauzerdə kod yaz</h2>
-              <p className="text-xs text-slate-400">VS Code-a bənzər sadə HTML, CSS və JavaScript sahəsi</p>
+              <h2 className="font-bold">{t("Brauzerdə kod yaz")}</h2>
+              <p className="text-xs text-slate-400">
+                {t("VS Code-a bənzər sadə HTML, CSS və JavaScript sahəsi")}
+              </p>
             </div>
           </div>
         </div>
@@ -611,83 +1381,123 @@ function CourseLessonPage({ darkMode }: { darkMode: boolean }) {
 
       <section className="space-y-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-blue-500">Praktika</p>
-          <h2 className="mt-1 text-2xl font-black">Tapşırıqlar</h2>
+          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-blue-500">
+            {t("Praktika")}
+          </p>
+          <h2 className="mt-1 text-2xl font-black">{t("Tapşırıqlar")}</h2>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
           {resources.tasks.map((task, index) => (
-            <article key={task} className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-5' : 'rounded-3xl border border-slate-200 bg-white p-5 shadow-sm'}>
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">{index + 1}</span>
+            <article
+              key={task}
+              className={
+                darkMode
+                  ? "rounded-3xl border border-slate-800 bg-slate-900 p-5"
+                  : "rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"
+              }>
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
+                {index + 1}
+              </span>
               <p className="mt-3 leading-7">{task}</p>
-              <a href="#code-editor" className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
-                <Code2 size={16} /> Kod sahəsində həll et
+              <a
+                href="#code-editor"
+                className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
+                <Code2 size={16} /> {t("Kod sahəsində həll et")}
               </a>
             </article>
           ))}
         </div>
       </section>
     </div>
-  )
+  );
 }
 
-function LectureViewer({ material }: { material: { title: string; fileName: string } }) {
-  const contentRef = useRef<HTMLDivElement>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const isPdf = material.fileName.toLowerCase().endsWith('.pdf')
+function LectureViewer({
+  material,
+}: {
+  material: { title: string; fileName: string };
+}) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const isPdf = material.fileName.toLowerCase().endsWith(".pdf");
 
   useEffect(() => {
-    if (isPdf) return
+    if (isPdf) return;
 
-    let active = true
+    let active = true;
     const loadLecture = async () => {
       try {
-        const response = await fetch(encodeURI(`/lectures/${material.fileName}`))
-        if (!response.ok) throw new Error(`Mühazirə yüklənmədi (HTTP ${response.status}).`)
+        const response = await fetch(
+          encodeURI(`/lectures/${material.fileName}`),
+        );
+        if (!response.ok)
+          throw new Error(`Mühazirə yüklənmədi (HTTP ${response.status}).`);
 
-        const html = await response.text()
-        const parsed = new DOMParser().parseFromString(html, 'text/html')
-        const host = contentRef.current
-        if (!host) throw new Error('Mühazirə göstərilə bilmədi.')
+        const html = await response.text();
+        const parsed = new DOMParser().parseFromString(html, "text/html");
+        const host = contentRef.current;
+        if (!host) throw new Error("Mühazirə göstərilə bilmədi.");
 
-        const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
-        shadow.replaceChildren()
+        const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+        shadow.replaceChildren();
 
-        const baseUrl = new URL(`/lectures/${material.fileName}`, window.location.origin)
-        const styles = [...parsed.head.querySelectorAll('style')].map((source) => {
-          const style = document.createElement('style')
-          style.textContent = (source.textContent ?? '')
-            .replace(/:root/g, ':host')
-            .replace(/(^|[,{]\s*)(html|body)(?=[\s.#:[>+~,{])/gm, '$1:host')
-          return style
-        })
+        const baseUrl = new URL(
+          `/lectures/${material.fileName}`,
+          window.location.origin,
+        );
+        const styles = [...parsed.head.querySelectorAll("style")].map(
+          (source) => {
+            const style = document.createElement("style");
+            style.textContent = (source.textContent ?? "")
+              .replace(/:root/g, ":host")
+              .replace(/(^|[,{]\s*)(html|body)(?=[\s.#:[>+~,{])/gm, "$1:host");
+            return style;
+          },
+        );
 
-        const content = document.createElement('article')
-        content.innerHTML = parsed.body.innerHTML
-        content.querySelectorAll('script, iframe, object, embed, form').forEach((element) => element.remove())
-        content.querySelectorAll('*').forEach((element) => {
+        const content = document.createElement("article");
+        content.innerHTML = parsed.body.innerHTML;
+        content
+          .querySelectorAll("script, iframe, object, embed, form")
+          .forEach((element) => element.remove());
+        content.querySelectorAll("*").forEach((element) => {
           for (const attribute of [...element.attributes]) {
-            if (attribute.name.toLowerCase().startsWith('on')) element.removeAttribute(attribute.name)
-            if (['src', 'poster'].includes(attribute.name) && attribute.value) {
-              element.setAttribute(attribute.name, new URL(attribute.value, baseUrl).href)
+            if (attribute.name.toLowerCase().startsWith("on"))
+              element.removeAttribute(attribute.name);
+            if (["src", "poster"].includes(attribute.name) && attribute.value) {
+              element.setAttribute(
+                attribute.name,
+                new URL(attribute.value, baseUrl).href,
+              );
             }
-            if (attribute.name === 'href' && /^\s*javascript:/i.test(attribute.value)) element.removeAttribute('href')
+            if (
+              attribute.name === "href" &&
+              /^\s*javascript:/i.test(attribute.value)
+            )
+              element.removeAttribute("href");
           }
-        })
+        });
 
-        shadow.append(...styles, content)
-        if (active) setLoading(false)
+        shadow.append(...styles, content);
+        if (active) setLoading(false);
       } catch (cause) {
         if (active) {
-          setError(cause instanceof Error ? cause.message : 'Mühazirə yüklənərkən xəta baş verdi.')
-          setLoading(false)
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Mühazirə yüklənərkən xəta baş verdi.",
+          );
+          setLoading(false);
         }
       }
-    }
+    };
 
-    void loadLecture()
-    return () => { active = false }
-  }, [isPdf, material.fileName])
+    void loadLecture();
+    return () => {
+      active = false;
+    };
+  }, [isPdf, material.fileName]);
 
   if (isPdf) {
     return (
@@ -696,43 +1506,65 @@ function LectureViewer({ material }: { material: { title: string; fileName: stri
         title={material.title}
         className="h-[70vh] min-h-[480px] w-full bg-white"
       />
-    )
+    );
   }
 
   return (
     <div className="min-h-32">
       {loading && <p className="p-6 text-slate-600">Mühazirə yüklənir...</p>}
-      {error && <p role="alert" className="p-6 text-red-600">{error}</p>}
-      <div ref={contentRef} className={loading || error ? 'hidden' : 'block'} />
+      {error && (
+        <p role="alert" className="p-6 text-red-600">
+          {error}
+        </p>
+      )}
+      <div ref={contentRef} className={loading || error ? "hidden" : "block"} />
     </div>
-  )
+  );
 }
 
 function CodeEditor() {
+  const t = useTranslator();
   const sample = {
-    'index.html': '<h1>Salam, İsmet Academy!</h1>\n<p>İlk səhifəni redaktə et.</p>\n<button id="hello">Kliklə</button>\n<p id="result"></p>',
-    'style.css': 'body {\n  font-family: Arial, sans-serif;\n  padding: 24px;\n  color: #1e293b;\n}\n\nbutton {\n  padding: 8px 14px;\n  cursor: pointer;\n}',
-    'script.js': "document.querySelector('#hello').addEventListener('click', () => {\n  document.querySelector('#result').textContent = 'Əla! Kod işləyir.'\n})",
-  }
-  const [activeFile, setActiveFile] = useState<keyof typeof sample>('index.html')
-  const [code, setCode] = useState(sample)
-  const [preview, setPreview] = useState('')
+    "index.html":
+      '<h1>Salam, İsmet Academy!</h1>\n<p>İlk səhifəni redaktə et.</p>\n<button id="hello">Kliklə</button>\n<p id="result"></p>',
+    "style.css":
+      "body {\n  font-family: Arial, sans-serif;\n  padding: 24px;\n  color: #1e293b;\n}\n\nbutton {\n  padding: 8px 14px;\n  cursor: pointer;\n}",
+    "script.js":
+      "document.querySelector('#hello').addEventListener('click', () => {\n  document.querySelector('#result').textContent = 'Əla! Kod işləyir.'\n})",
+  };
+  const [activeFile, setActiveFile] =
+    useState<keyof typeof sample>("index.html");
+  const [code, setCode] = useState(sample);
+  const [preview, setPreview] = useState("");
 
   const runCode = () => {
-    const safeScript = code['script.js'].replace(/<\/script/gi, '<\\/script')
-    setPreview(`<!doctype html><html><head><meta charset="utf-8"><style>${code['style.css']}</style></head><body>${code['index.html']}<script>${safeScript}</script></body></html>`)
-  }
+    const safeScript = code["script.js"].replace(/<\/script/gi, "<\\/script");
+    setPreview(
+      `<!doctype html><html><head><meta charset="utf-8"><style>${code["style.css"]}</style></head><body>${code["index.html"]}<script>${safeScript}</script></body></html>`,
+    );
+  };
 
   return (
     <div className="flex flex-wrap items-center gap-2 p-4">
       <div className="flex w-full flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-400">Kodun nəticəsi ayrıca təhlükəsiz pəncərədə göstərilir.</p>
+        <p className="text-sm text-slate-400">
+          {t("Kodun nəticəsi ayrıca təhlükəsiz pəncərədə göstərilir.")}
+        </p>
         <div className="flex gap-2">
-          <button type="button" onClick={runCode} className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
-            <Play size={15} /> İşə sal
+          <button
+            type="button"
+            onClick={runCode}
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+            <Play size={15} /> {t("İşə sal")}
           </button>
-          <button type="button" onClick={() => { setCode(sample); setPreview('') }} className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700">
-            <RotateCcw size={15} /> Sıfırla
+          <button
+            type="button"
+            onClick={() => {
+              setCode(sample);
+              setPreview("");
+            }}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700">
+            <RotateCcw size={15} /> {t("Sıfırla")}
           </button>
         </div>
       </div>
@@ -740,173 +1572,287 @@ function CodeEditor() {
         <div className="overflow-hidden rounded-xl border border-slate-700">
           <div className="flex overflow-x-auto bg-[#252526]">
             {(Object.keys(sample) as (keyof typeof sample)[]).map((file) => (
-              <button key={file} type="button" onClick={() => setActiveFile(file)} className={`shrink-0 border-r border-slate-700 px-4 py-2 text-sm ${activeFile === file ? 'border-t-2 border-t-blue-400 bg-[#1e1e1e] text-white' : 'text-slate-400 hover:text-white'}`}>
+              <button
+                key={file}
+                type="button"
+                onClick={() => setActiveFile(file)}
+                className={`shrink-0 border-r border-slate-700 px-4 py-2 text-sm ${activeFile === file ? "border-t-2 border-t-blue-400 bg-[#1e1e1e] text-white" : "text-slate-400 hover:text-white"}`}>
                 {file}
               </button>
             ))}
           </div>
-          <label className="sr-only" htmlFor="code-input">{activeFile} kodu</label>
+          <label className="sr-only" htmlFor="code-input">
+            {activeFile} kodu
+          </label>
           <textarea
             id="code-input"
             spellCheck={false}
             value={code[activeFile]}
-            onChange={(event) => setCode({ ...code, [activeFile]: event.target.value })}
+            onChange={(event) =>
+              setCode({ ...code, [activeFile]: event.target.value })
+            }
             className="min-h-72 w-full resize-y bg-[#1e1e1e] p-4 font-mono text-sm leading-6 text-slate-100 outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500"
           />
         </div>
         <div className="overflow-hidden rounded-xl border border-slate-700 bg-white">
-          <div className="border-b border-slate-200 bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">Nəticə</div>
+          <div className="border-b border-slate-200 bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">
+            {t("Nəticə")}
+          </div>
           {preview ? (
-            <iframe title="Kodun nəticəsi" sandbox="allow-scripts" srcDoc={preview} className="h-72 w-full bg-white" />
+            <iframe
+              title={t("Kodun nəticəsi")}
+              sandbox="allow-scripts"
+              srcDoc={preview}
+              className="h-72 w-full bg-white"
+            />
           ) : (
-            <div className="flex h-72 items-center justify-center px-6 text-center text-sm text-slate-500">Nəticəni görmək üçün kodu yaz və “İşə sal” düyməsinə bas.</div>
+            <div className="flex h-72 items-center justify-center px-6 text-center text-sm text-slate-500">
+              {t("Nəticəni görmək üçün kodu yaz və “İşə sal” düyməsinə bas.")}
+            </div>
           )}
         </div>
       </div>
     </div>
-  )
+  );
 }
 
 function AboutPage({ darkMode }: { darkMode: boolean }) {
+  const t = useTranslator();
   return (
     <div className="space-y-8">
       <div className="rounded-3xl bg-gradient-to-r from-slate-800 to-slate-900 p-8 text-white shadow-xl">
-        <h1 className="text-3xl font-black">Proyekt haqqında</h1>
+        <h1 className="text-3xl font-black">{t("Proyekt haqqında")}</h1>
         <p className="mt-4 max-w-3xl text-slate-300">
-          Bu layihə müəllim və tələbə üçün nəzərdə tutulmuş interaktiv öyrənmə platformasıdır. Dərslər video linkləri, kurs kartları, qeydiyyat, giriş və admin paneli ilə birlikdə təqdim edilir.
+          {t(
+            "Bu layihə müəllim və tələbə üçün nəzərdə tutulmuş interaktiv öyrənmə platformasıdır. Dərslər video linkləri, kurs kartları, qeydiyyat, giriş və admin paneli ilə birlikdə təqdim edilir.",
+          )}
         </p>
       </div>
 
       <div className="grid gap-6 md:grid-cols-3">
         {[
-          ['React + TypeScript', 'Modern frontend arxitekturası və tipli komponentlər'],
-          ['Redux Toolkit + RTK Query', 'State management və API əlaqəsi'],
-          ['Express.js Back-end', 'Login, register, admin rolu və API endpointləri'],
+          [
+            "React + TypeScript",
+            "Modern frontend arxitekturası və tipli komponentlər",
+          ],
+          ["Redux Toolkit + RTK Query", "State management və API əlaqəsi"],
+          [
+            "Express.js Back-end",
+            "Login, register, admin rolu və API endpointləri",
+          ],
         ].map(([title, description]) => (
-          <div key={title} className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-6' : 'rounded-3xl border border-slate-200 bg-white p-6 shadow-lg'}>
+          <div
+            key={title}
+            className={
+              darkMode
+                ? "rounded-3xl border border-slate-800 bg-slate-900 p-6"
+                : "rounded-3xl border border-slate-200 bg-white p-6 shadow-lg"
+            }>
             <ShieldCheck className="mb-4 text-blue-500" size={28} />
-            <h3 className="text-xl font-bold">{title}</h3>
-            <p className={darkMode ? 'mt-3 text-slate-300' : 'mt-3 text-slate-600'}>{description}</p>
+            <h3 className="text-xl font-bold">{t(title)}</h3>
+            <p
+              className={
+                darkMode ? "mt-3 text-slate-300" : "mt-3 text-slate-600"
+              }>
+              {t(description)}
+            </p>
           </div>
         ))}
       </div>
     </div>
-  )
+  );
 }
 
 function ContactPage({ darkMode }: { darkMode: boolean }) {
+  const t = useTranslator();
   return (
     <div className="grid gap-8 lg:grid-cols-[1fr_0.8fr]">
-      <div className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-8' : 'rounded-3xl border border-slate-200 bg-white p-8 shadow-lg'}>
-        <h1 className="text-3xl font-black">Əlaqə</h1>
-        <p className={darkMode ? 'mt-4 text-slate-300' : 'mt-4 text-slate-600'}>
-          Layihə ilə bağlı sual, təklif və əməkdaşlıq üçün bizimlə əlaqə saxlayın.
+      <div
+        className={
+          darkMode
+            ? "rounded-3xl border border-slate-800 bg-slate-900 p-8"
+            : "rounded-3xl border border-slate-200 bg-white p-8 shadow-lg"
+        }>
+        <h1 className="text-3xl font-black">{t("Əlaqə")}</h1>
+        <p className={darkMode ? "mt-4 text-slate-300" : "mt-4 text-slate-600"}>
+          {t(
+            "Layihə ilə bağlı sual, təklif və əməkdaşlıq üçün bizimlə əlaqə saxlayın.",
+          )}
         </p>
         <div className="mt-8 space-y-4">
-          <div className="flex items-center gap-3"><Mail size={18} className="text-blue-500" /> ismet.cahangirov@example.com</div>
-          <div className="flex items-center gap-3"><ShieldCheck size={18} className="text-blue-500" /> Telegram / WhatsApp: +994 50 123 45 67</div>
+          <div className="flex items-center gap-3">
+            <Mail size={18} className="text-blue-500" />{" "}
+            ismet.cahangirov@example.com
+          </div>
+          <div className="flex items-center gap-3">
+            <ShieldCheck size={18} className="text-blue-500" /> Telegram /
+            WhatsApp: +994 50 123 45 67
+          </div>
         </div>
       </div>
 
-      <div className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-8' : 'rounded-3xl border border-slate-200 bg-white p-8 shadow-lg'}>
-        <h2 className="text-2xl font-bold">Dərs təklifləri</h2>
+      <div
+        className={
+          darkMode
+            ? "rounded-3xl border border-slate-800 bg-slate-900 p-8"
+            : "rounded-3xl border border-slate-200 bg-white p-8 shadow-lg"
+        }>
+        <h2 className="text-2xl font-bold">{t("Dərs təklifləri")}</h2>
         <ul className="mt-4 space-y-3 text-sm text-slate-500">
-          <li>• HTML/CSS/JS üzrə yeni dərslər</li>
-          <li>• React və TypeScript praktiki tapşırıqlar</li>
-          <li>• Real project-based learning</li>
-          <li>• Admin panel və feedback sistemi</li>
+          <li>• {t("HTML/CSS/JS üzrə yeni dərslər")}</li>
+          <li>• {t("React və TypeScript praktiki tapşırıqlar")}</li>
+          <li>• {t("Real project-based learning")}</li>
+          <li>• {t("Admin panel və feedback sistemi")}</li>
         </ul>
       </div>
     </div>
-  )
+  );
 }
 
 function LoginPage({ darkMode }: { darkMode: boolean }) {
-  const navigate = useNavigate()
-  const dispatch = useDispatch()
-  const [form, setForm] = useState({ email: 'admin@ismet.dev', password: 'admin123' })
-  const [login, { isLoading, error }] = useLoginMutation()
+  const t = useTranslator();
+  const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const [form, setForm] = useState({
+    email: "admin@ismet.dev",
+    password: "admin123",
+  });
+  const [login, { isLoading, error }] = useLoginMutation();
 
   const submit = async (event: FormEvent) => {
-    event.preventDefault()
-    const response = await login(form)
-    if ('error' in response) return
-    const result = response.data
-    dispatch(setCredentials({ token: result.token, user: result.user }))
-    navigate(result.user.role === 'admin' ? '/dashboard' : '/courses')
-  }
+    event.preventDefault();
+    const response = await login(form);
+    if ("error" in response) return;
+    const result = response.data;
+    dispatch(setCredentials({ token: result.token, user: result.user }));
+    navigate(result.user.role === "admin" ? "/dashboard" : "/courses");
+  };
 
   return (
     <div className="mx-auto max-w-xl">
-      <form onSubmit={submit} className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-8 shadow-2xl' : 'rounded-3xl border border-slate-200 bg-white p-8 shadow-2xl'}>
+      <form
+        onSubmit={submit}
+        className={
+          darkMode
+            ? "rounded-3xl border border-slate-800 bg-slate-900 p-8 shadow-2xl"
+            : "rounded-3xl border border-slate-200 bg-white p-8 shadow-2xl"
+        }>
         <div className="mb-6 flex items-center gap-3">
           <LogIn className="text-blue-500" size={28} />
-          <h1 className="text-3xl font-black">Giriş</h1>
+          <h1 className="text-3xl font-black">{t("Giriş")}</h1>
         </div>
         <div className="space-y-5">
           <div>
-            <label className="mb-2 block text-sm font-medium">Email</label>
-            <input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full rounded-2xl border border-slate-300 bg-transparent px-4 py-3 outline-none ring-0 focus:border-blue-500" type="email" />
+            <label className="mb-2 block text-sm font-medium">
+              {t("Email")}
+            </label>
+            <input
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              className="w-full rounded-2xl border border-slate-300 bg-transparent px-4 py-3 outline-none ring-0 focus:border-blue-500"
+              type="email"
+            />
           </div>
           <div>
-            <label className="mb-2 block text-sm font-medium">Şifrə</label>
-            <input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full rounded-2xl border border-slate-300 bg-transparent px-4 py-3 outline-none ring-0 focus:border-blue-500" type="password" />
+            <label className="mb-2 block text-sm font-medium">
+              {t("Şifrə")}
+            </label>
+            <input
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              className="w-full rounded-2xl border border-slate-300 bg-transparent px-4 py-3 outline-none ring-0 focus:border-blue-500"
+              type="password"
+            />
           </div>
-          {getRequestErrorMessage(error) && <p role="alert" className="text-sm text-red-500">{getRequestErrorMessage(error)}</p>}
-          <button disabled={isLoading} className="w-full rounded-full bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
-            {isLoading ? 'Gözləyin...' : 'Daxil ol'}
+          {getRequestErrorMessage(error) && (
+            <p role="alert" className="text-sm text-red-500">
+              {getRequestErrorMessage(error)}
+            </p>
+          )}
+          <button
+            disabled={isLoading}
+            className="w-full rounded-full bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+            {isLoading ? t("Gözləyin...") : t("Daxil ol")}
           </button>
         </div>
-        <p className={darkMode ? 'mt-5 text-sm text-slate-300' : 'mt-5 text-sm text-slate-600'}>
-          Hesabınız yoxdur? <a href="/register" className="font-semibold text-blue-500">Qeydiyyatdan keçin</a>
+        <p
+          className={
+            darkMode
+              ? "mt-5 text-sm text-slate-300"
+              : "mt-5 text-sm text-slate-600"
+          }>
+          {t("Hesabınız yoxdur?")}{" "}
+          <a href="/register" className="font-semibold text-blue-500">
+            {t("Qeydiyyatdan keçin")}
+          </a>
         </p>
       </form>
     </div>
-  )
+  );
 }
 
 function RegisterPage({ darkMode }: { darkMode: boolean }) {
-  const navigate = useNavigate()
-  const dispatch = useDispatch()
-  const [form, setForm] = useState({ name: '', email: '', password: '' })
-  const [register, { isLoading, error }] = useRegisterMutation()
+  const t = useTranslator();
+  const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const [form, setForm] = useState({ name: "", email: "", password: "" });
+  const [showPassword, setShowPassword] = useState(false);
+  const [register, { isLoading, error }] = useRegisterMutation();
   const inputClass = darkMode
-    ? 'w-full rounded-xl border border-slate-700 bg-slate-950/60 py-3 pl-11 pr-4 text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-blue-400 focus:ring-4 focus:ring-blue-500/10'
-    : 'w-full rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-4 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10'
+    ? "w-full rounded-xl border border-slate-700 bg-slate-950/60 py-3 pl-11 pr-12 text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-blue-400 focus:ring-4 focus:ring-blue-500/10"
+    : "w-full rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-12 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10";
 
   const submit = async (event: FormEvent) => {
-    event.preventDefault()
-    const response = await register(form)
-    if ('error' in response) return
-    const result = response.data
-    dispatch(setCredentials({ token: result.token, user: result.user }))
-    navigate('/courses')
-  }
+    event.preventDefault();
+    const response = await register(form);
+    if ("error" in response) return;
+    const result = response.data;
+    dispatch(setCredentials({ token: result.token, user: result.user }));
+    navigate("/courses");
+  };
 
   return (
     <div className="mx-auto max-w-5xl">
-      <div className={darkMode
-        ? 'grid overflow-hidden rounded-[2rem] border border-slate-800 bg-slate-900 shadow-2xl shadow-slate-950/30 lg:grid-cols-[0.9fr_1.1fr]'
-        : 'grid overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-2xl shadow-slate-200/70 lg:grid-cols-[0.9fr_1.1fr]'}
-      >
+      <div
+        className={
+          darkMode
+            ? "grid overflow-hidden rounded-[2rem] border border-slate-800 bg-slate-900 shadow-2xl shadow-slate-950/30 lg:grid-cols-[0.9fr_1.1fr]"
+            : "grid overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-2xl shadow-slate-200/70 lg:grid-cols-[0.9fr_1.1fr]"
+        }>
         <aside className="relative flex min-h-64 flex-col justify-between overflow-hidden bg-gradient-to-br from-blue-700 via-blue-600 to-cyan-500 p-7 text-white sm:p-10 lg:min-h-[610px]">
-          <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full border-[40px] border-white/10" />
-          <div aria-hidden="true" className="pointer-events-none absolute -bottom-28 -left-20 h-72 w-72 rounded-full bg-cyan-300/20 blur-2xl" />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full border-[40px] border-white/10"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-28 -left-20 h-72 w-72 rounded-full bg-cyan-300/20 blur-2xl"
+          />
           <div className="relative">
             <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-white/20 bg-white/10 shadow-lg backdrop-blur">
               <Sparkles size={23} />
             </span>
-            <p className="mt-8 text-sm font-bold uppercase tracking-[0.2em] text-blue-100">İsmet Cahangirov Academy</p>
-            <h1 className="mt-3 max-w-sm text-3xl font-black leading-tight sm:text-4xl">Yeni bacarıqlarına bu gün başla.</h1>
+            <p className="mt-8 text-sm font-bold uppercase tracking-[0.2em] text-blue-100">
+              {t("İsmet Cahangirov Academy")}
+            </p>
+            <h1 className="mt-3 max-w-sm text-3xl font-black leading-tight sm:text-4xl">
+              {t("Yeni bacarıqlarına bu gün başla.")}
+            </h1>
             <p className="mt-4 max-w-md leading-7 text-blue-50">
-              Öyrənmə yolunu qur, praktiki tapşırıqları həll et və inkişafını addım-addım gör.
+              {t(
+                "Öyrənmə yolunu qur, praktiki tapşırıqları həll et və inkişafını addım-addım gör.",
+              )}
             </p>
           </div>
           <ul className="relative mt-8 space-y-3 text-sm font-medium text-blue-50">
-            {['Video dərslər və mühazirələr', 'Brauzerdə praktiki kod redaktoru', 'HTML, CSS, JavaScript və daha çox'].map((benefit) => (
+            {[
+              "Video dərslər və mühazirələr",
+              "Brauzerdə praktiki kod redaktoru",
+              "HTML, CSS, JavaScript və daha çox",
+            ].map((benefit) => (
               <li key={benefit} className="flex items-center gap-3">
                 <CheckCircle2 size={17} className="shrink-0 text-cyan-200" />
-                {benefit}
+                {t(benefit)}
               </li>
             ))}
           </ul>
@@ -914,23 +1860,40 @@ function RegisterPage({ darkMode }: { darkMode: boolean }) {
 
         <form onSubmit={submit} className="p-6 sm:p-10 lg:p-12">
           <div className="mb-8">
-            <span className={darkMode
-              ? 'inline-flex items-center gap-2 rounded-full bg-blue-400/10 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-blue-300'
-              : 'inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-blue-700'}
-            >
-              <UserPlus size={14} /> Pulsuz hesab
+            <span
+              className={
+                darkMode
+                  ? "inline-flex items-center gap-2 rounded-full bg-blue-400/10 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-blue-300"
+                  : "inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-blue-700"
+              }>
+              <UserPlus size={14} /> {t("Pulsuz hesab")}
             </span>
-            <h2 className="mt-4 text-3xl font-black tracking-tight">Hesabını yarat</h2>
-            <p className={darkMode ? 'mt-2 text-sm text-slate-400' : 'mt-2 text-sm text-slate-500'}>
-              Məlumatlarını daxil et və öyrənməyə başla.
+            <h2 className="mt-4 text-3xl font-black tracking-tight">
+              {t("Hesabını yarat")}
+            </h2>
+            <p
+              className={
+                darkMode
+                  ? "mt-2 text-sm text-slate-400"
+                  : "mt-2 text-sm text-slate-500"
+              }>
+              {t("Məlumatlarını daxil et və öyrənməyə başla.")}
             </p>
           </div>
 
           <div className="space-y-5">
             <div>
-              <label htmlFor="register-name" className="mb-2 block text-sm font-semibold">Ad və soyad</label>
+              <label
+                htmlFor="register-name"
+                className="mb-2 block text-sm font-semibold">
+                {t("Ad və soyad")}
+              </label>
               <div className="relative">
-                <UserRound size={18} aria-hidden="true" className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                <UserRound
+                  size={18}
+                  aria-hidden="true"
+                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                />
                 <input
                   id="register-name"
                   name="name"
@@ -940,14 +1903,22 @@ function RegisterPage({ darkMode }: { darkMode: boolean }) {
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   className={inputClass}
                   type="text"
-                  placeholder="Məsələn, Aysel Məmmədova"
+                  placeholder={t("Məsələn, Aysel Məmmədova")}
                 />
               </div>
             </div>
             <div>
-              <label htmlFor="register-email" className="mb-2 block text-sm font-semibold">Email</label>
+              <label
+                htmlFor="register-email"
+                className="mb-2 block text-sm font-semibold">
+                {t("Email")}
+              </label>
               <div className="relative">
-                <Mail size={18} aria-hidden="true" className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Mail
+                  size={18}
+                  aria-hidden="true"
+                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                />
                 <input
                   id="register-email"
                   name="email"
@@ -957,84 +1928,163 @@ function RegisterPage({ darkMode }: { darkMode: boolean }) {
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
                   className={inputClass}
                   type="email"
-                  placeholder="sen@example.com"
+                  placeholder={t("sen@example.com")}
                 />
               </div>
             </div>
             <div>
-              <label htmlFor="register-password" className="mb-2 block text-sm font-semibold">Şifrə</label>
+              <label
+                htmlFor="register-password"
+                className="mb-2 block text-sm font-semibold">
+                {t("Şifrə")}
+              </label>
               <div className="relative">
-                <LockKeyhole size={18} aria-hidden="true" className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                <LockKeyhole
+                  size={18}
+                  aria-hidden="true"
+                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                />
                 <input
                   id="register-password"
                   name="new-password"
                   autoComplete="new-password"
                   required
                   value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, password: e.target.value })
+                  }
                   className={inputClass}
-                  type="password"
-                  placeholder="Şifrənizi daxil edin"
+                  type={showPassword ? "text" : "password"}
+                  placeholder={t("Şifrənizi daxil edin")}
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className={
+                    darkMode
+                      ? "absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                      : "absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                  }
+                  aria-label={t(
+                    showPassword ? "Şifrəni gizlət" : "Şifrəni göstər",
+                  )}
+                  aria-pressed={showPassword}
+                  title={t(showPassword ? "Şifrəni gizlət" : "Şifrəni göstər")}>
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
               </div>
-              <p className="mt-2 text-xs text-slate-500">Hesabınızı qorumaq üçün güclü şifrə seçin.</p>
+              <p className="mt-2 text-xs text-slate-500">
+                {t("Hesabınızı qorumaq üçün güclü şifrə seçin.")}
+              </p>
             </div>
-            {getRequestErrorMessage(error) && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">{getRequestErrorMessage(error)}</p>}
+            {getRequestErrorMessage(error) && (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                {getRequestErrorMessage(error)}
+              </p>
+            )}
             <button
               disabled={isLoading}
-              className="group inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-5 py-3 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:-translate-y-0.5 hover:from-blue-700 hover:to-cyan-600 hover:shadow-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isLoading ? 'Qeydiyyat edilir...' : <>Hesab yarat <ArrowRight size={18} className="transition-transform group-hover:translate-x-1" /></>}
+              className="group inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-5 py-3 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:-translate-y-0.5 hover:from-blue-700 hover:to-cyan-600 hover:shadow-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-50">
+              {isLoading ? (
+                t("Qeydiyyat edilir...")
+              ) : (
+                <>
+                  {t("Hesab yarat")}{" "}
+                  <ArrowRight
+                    size={18}
+                    className="transition-transform group-hover:translate-x-1"
+                  />
+                </>
+              )}
             </button>
           </div>
 
-          <p className={darkMode ? 'mt-7 border-t border-slate-800 pt-6 text-center text-sm text-slate-400' : 'mt-7 border-t border-slate-100 pt-6 text-center text-sm text-slate-500'}>
-            Artıq hesabınız var? <NavLink to="/login" className="font-bold text-blue-500 transition hover:text-blue-600">Daxil olun</NavLink>
+          <p
+            className={
+              darkMode
+                ? "mt-7 border-t border-slate-800 pt-6 text-center text-sm text-slate-400"
+                : "mt-7 border-t border-slate-100 pt-6 text-center text-sm text-slate-500"
+            }>
+            {t("Artıq hesabınız var?")}{" "}
+            <NavLink
+              to="/login"
+              className="font-bold text-blue-500 transition hover:text-blue-600">
+              {t("Daxil olun")}
+            </NavLink>
           </p>
         </form>
       </div>
     </div>
-  )
+  );
 }
 
 function DashboardPage({ darkMode }: { darkMode: boolean }) {
-  const auth = useSelector((state: RootState) => state.auth)
-  const { data } = useGetDashboardQuery(undefined, { skip: !auth.token })
+  const t = useTranslator();
+  const auth = useSelector((state: RootState) => state.auth);
+  const { data } = useGetDashboardQuery(undefined, { skip: !auth.token });
 
   return (
     <div className="space-y-8">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-blue-500">Admin paneli</p>
-          <h1 className="mt-2 text-3xl font-black">Xoş gəlmisiniz, {auth.user?.name}</h1>
+          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-blue-500">
+            {t("Admin paneli")}
+          </p>
+          <h1 className="mt-2 text-3xl font-black">
+            {t("Xoş gəlmisiniz,")} {auth.user?.name}
+          </h1>
         </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {(data?.stats ?? []).map((item: { label: string; value: string }) => (
-          <div key={item.label} className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-6' : 'rounded-3xl border border-slate-200 bg-white p-6 shadow-lg'}>
+          <div
+            key={item.label}
+            className={
+              darkMode
+                ? "rounded-3xl border border-slate-800 bg-slate-900 p-6"
+                : "rounded-3xl border border-slate-200 bg-white p-6 shadow-lg"
+            }>
             <p className="text-sm text-slate-500">{item.label}</p>
             <p className="mt-3 text-3xl font-black">{item.value}</p>
           </div>
         ))}
       </div>
 
-      <div className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-6' : 'rounded-3xl border border-slate-200 bg-white p-6 shadow-lg'}>
-        <h2 className="text-2xl font-bold">Son istifadəçilər</h2>
+      <div
+        className={
+          darkMode
+            ? "rounded-3xl border border-slate-800 bg-slate-900 p-6"
+            : "rounded-3xl border border-slate-200 bg-white p-6 shadow-lg"
+        }>
+        <h2 className="text-2xl font-bold">{t("Son istifadəçilər")}</h2>
         <div className="mt-5 space-y-3">
-          {(data?.recentUsers ?? []).map((user: { id: string; name: string; email: string; role: string }) => (
-            <div key={user.id} className="flex items-center justify-between rounded-2xl bg-slate-100 p-4 dark:bg-slate-800">
-              <div>
-                <p className="font-semibold">{user.name}</p>
-                <p className="text-sm text-slate-500">{user.email}</p>
+          {(data?.recentUsers ?? []).map(
+            (user: {
+              id: string;
+              name: string;
+              email: string;
+              role: string;
+            }) => (
+              <div
+                key={user.id}
+                className="flex items-center justify-between rounded-2xl bg-slate-100 p-4 dark:bg-slate-800">
+                <div>
+                  <p className="font-semibold">{user.name}</p>
+                  <p className="text-sm text-slate-500">{user.email}</p>
+                </div>
+                <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold uppercase text-blue-700">
+                  {user.role}
+                </span>
               </div>
-              <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold uppercase text-blue-700">{user.role}</span>
-            </div>
-          ))}
+            ),
+          )}
         </div>
       </div>
     </div>
-  )
+  );
 }
 
-export default App
+export default App;
