@@ -51,7 +51,7 @@ export const htmlLectures: Record<string, HtmlLecture> = {
       {
         title: '3. Body: səhifənin görünən məzmunu',
         content: 'İstifadəçinin görəcəyi başlıqlar, mətnlər, şəkillər və keçidlər body daxilində yerləşir. Əsas mövzu üçün bir aydın h1 seç, alt mövzuları isə h2 və h3 ilə iyerarxik təşkil et. Başlığı sadəcə böyük şrift kimi deyil, məzmunun quruluşu kimi seç.',
-        example: '<body>\n  <main>\n    <h1>Veb dünyasına xoş gəldin</h1>\n    <p>Bu, mənim ilk səhifəmdir.</p>\n  </main>\n</body>',
+        example: '<body>\n  <main>\n    <h1>Mənim ilk səhifəm</h1>\n    <p>HTML öyrənirəm.</p>\n  </main>\n</body>',
       },
       {
         title: '4. Semantika niyə önəmlidir?',

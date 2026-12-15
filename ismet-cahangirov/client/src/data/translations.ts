@@ -85,6 +85,49 @@ const messages: Record<Exclude<Language, "az">, Record<string, string>> = {
       "Understand when to use semantic elements",
     "Sadə düyməyə CSS tətbiq etməyi": "Style a simple button with CSS",
     "TƏDRİS İSTİQAMƏTLƏRİ": "LEARNING PATHS",
+    "SEÇİLMİŞ DƏRSLƏR": "FEATURED LESSONS",
+    "SONRAKI MƏRHƏLƏ": "NEXT STEPS",
+    "Daha dərin mövzular, eyni praktik yanaşma":
+      "Deeper topics, the same practical approach",
+    "ÖYRƏNMƏ METODU": "HOW YOU LEARN",
+    "Bilik praktikada möhkəmlənir": "Knowledge sticks through practice",
+    Anla: "Understand",
+    Möhkəmləndir: "Practise",
+    "Mövzunu mühazirə və video ilə addım-addım öyrən.":
+      "Learn each topic step by step through lectures and video.",
+    "Brauzerdəki redaktorda kodu yaz və nəticəyə bax.":
+      "Write code in the browser editor and see the result.",
+    "Tapşırığı tamamla, meyarlarla özünü yoxla.":
+      "Complete the exercise and check your work against the criteria.",
+    "SƏNİN ÖYRƏNMƏ YOLUN": "YOUR LEARNING PATH",
+    "Kiçik addımlar, real irəliləyiş": "Small steps, real progress",
+    "Tamamladığın dərslər bu brauzerdə yadda saxlanılır.":
+      "Completed lessons are saved in this browser.",
+    "dərs tamamlandı": "lessons completed",
+    "Dərslərin tamamlanma faizi": "Lesson completion progress",
+    "İLK ADDIM": "YOUR FIRST STEP",
+    "Növbəti layihənə bu gün başla.": "Start your next project today.",
+    "Vebin əsaslarından öz layihənə":
+      "From web fundamentals to your own project",
+    "Dərslər arasında keçid": "Navigate between lessons",
+    Qeydiyyat: "Register",
+    "Dərslər hamıya pulsuzdur.": "Lessons are free for everyone.",
+    "NİYƏ FRONDET": "WHY FRONDET",
+    "Öyrənmə prosesini sadələşdir.": "A simpler way to learn.",
+    "Öz dilində öyrən": "Learn in your own language",
+    "Mövzular Azərbaycan dilində sadə və ardıcıl izah olunur.":
+      "Topics are explained clearly and progressively in Azerbaijani.",
+    "Dərhal praktikaya keç": "Put it into practice",
+    "Brauzerdəki redaktor və tapşırıqlarla yazdığın kodu yoxla.":
+      "Test your code in the browser editor and exercises.",
+    "Öz tempində irəlilə": "Learn at your own pace",
+    "Mövzunu seç, dərsi tamamla və öyrənmə yolunu davam etdir.":
+      "Choose a topic, complete the lesson, and keep moving forward.",
+    dərsləri: "lessons",
+    dərs: "lessons",
+    Başlanğıc: "Beginner",
+    Orta: "Intermediate",
+    İrəli: "Advanced",
     "Kod yaz, nəticəni gör": "Write code, see the result",
     "Kursların hamısı": "All courses",
     "Başlıq, mətn, keçid və semantik bölmələrlə səhifənin skeletini yarat.":
@@ -291,6 +334,48 @@ const messages: Record<Exclude<Language, "az">, Record<string, string>> = {
       "Понимать назначение семантических элементов",
     "Sadə düyməyə CSS tətbiq etməyi": "Оформлять простую кнопку с помощью CSS",
     "TƏDRİS İSTİQAMƏTLƏRİ": "НАПРАВЛЕНИЯ ОБУЧЕНИЯ",
+    "SEÇİLMİŞ DƏRSLƏR": "ИЗБРАННЫЕ УРОКИ",
+    "SONRAKI MƏRHƏLƏ": "СЛЕДУЮЩИЙ ШАГ",
+    "Daha dərin mövzular, eyni praktik yanaşma":
+      "Более сложные темы с той же практикой",
+    "ÖYRƏNMƏ METODU": "КАК ПРОХОДИТ ОБУЧЕНИЕ",
+    "Bilik praktikada möhkəmlənir": "Практика помогает закрепить знания",
+    Anla: "Разберись",
+    Möhkəmləndir: "Закрепи",
+    "Mövzunu mühazirə və video ilə addım-addım öyrən.":
+      "Изучай тему шаг за шагом по лекциям и видео.",
+    "Brauzerdəki redaktorda kodu yaz və nəticəyə bax.":
+      "Пиши код в редакторе браузера и смотри результат.",
+    "Tapşırığı tamamla, meyarlarla özünü yoxla.":
+      "Выполни задание и проверь себя по критериям.",
+    "SƏNİN ÖYRƏNMƏ YOLUN": "ТВОЙ ПУТЬ ОБУЧЕНИЯ",
+    "Kiçik addımlar, real irəliləyiş": "Небольшие шаги, заметный прогресс",
+    "Tamamladığın dərslər bu brauzerdə yadda saxlanılır.":
+      "Завершённые уроки сохраняются в этом браузере.",
+    "dərs tamamlandı": "уроков завершено",
+    "Dərslərin tamamlanma faizi": "Прогресс прохождения уроков",
+    "İLK ADDIM": "ПЕРВЫЙ ШАГ",
+    "Növbəti layihənə bu gün başla.": "Начни следующий проект сегодня.",
+    "Vebin əsaslarından öz layihənə": "От основ веба к собственному проекту",
+    "Dərslər arasında keçid": "Навигация между уроками",
+    Qeydiyyat: "Регистрация",
+    "Dərslər hamıya pulsuzdur.": "Уроки бесплатны для всех.",
+    "NİYƏ FRONDET": "ПОЧЕМУ FRONDET",
+    "Öyrənmə prosesini sadələşdir.": "Учиться проще.",
+    "Öz dilində öyrən": "Учись на родном языке",
+    "Mövzular Azərbaycan dilində sadə və ardıcıl izah olunur.":
+      "Темы последовательно и понятно объясняются на азербайджанском языке.",
+    "Dərhal praktikaya keç": "Сразу переходи к практике",
+    "Brauzerdəki redaktor və tapşırıqlarla yazdığın kodu yoxla.":
+      "Проверяй код в браузерном редакторе и заданиях.",
+    "Öz tempində irəlilə": "Занимайся в своём темпе",
+    "Mövzunu seç, dərsi tamamla və öyrənmə yolunu davam etdir.":
+      "Выбирай тему, проходи урок и продолжай свой путь.",
+    dərsləri: "уроки",
+    dərs: "уроков",
+    Başlanğıc: "Начальный",
+    Orta: "Средний",
+    İrəli: "Продвинутый",
     "Kod yaz, nəticəni gör": "Пиши код и смотри результат",
     "Kursların hamısı": "Все курсы",
     "Başlıq, mətn, keçid və semantik bölmələrlə səhifənin skeletini yarat.":

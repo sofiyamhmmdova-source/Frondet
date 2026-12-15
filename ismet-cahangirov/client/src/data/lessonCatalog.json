@@ -7,7 +7,7 @@
       "starterCode": {
         "html": "<main>\n  <h1>Mənim portfolio səhifəm</h1>\n  <p>HTML öyrənirəm.</p>\n</main>",
         "css": "body {\n  font-family: Arial, sans-serif;\n  padding: 24px;\n}",
-        "javascript": "console.log('HTML dərsinə xoş gəldin!')"
+        "javascript": "console.log('HTML dərsi başladı')"
       },
       "topics": [
         {
@@ -185,7 +185,7 @@
       "starterCode": {
         "html": "<main class=\"card\">\n  <h1>CSS dərsi</h1>\n  <p>Stil və düzülüşü dəyiş.</p>\n  <button>Başla</button>\n</main>",
         "css": "body {\n  font-family: Arial, sans-serif;\n  padding: 24px;\n  background: #f1f5f9;\n}\n.card {\n  padding: 20px;\n  background: white;\n}",
-        "javascript": "console.log('CSS dərsinə xoş gəldin!')"
+        "javascript": "console.log('CSS dərsi başladı')"
       },
       "topics": [
         {
