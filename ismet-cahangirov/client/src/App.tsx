@@ -1,1852 +1,921 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
-import { useDispatch, useSelector } from "react-redux";
-import {
-  BrowserRouter,
-  NavLink,
-  Navigate,
-  Route,
-  Routes,
-  useLocation,
-  useNavigate,
-  useParams,
-} from "react-router-dom";
-import type { FetchBaseQueryError } from "@reduxjs/toolkit/query";
-import Editor from "@monaco-editor/react";
-import {
-  ArrowRight,
-  BookOpen,
-  CheckCircle2,
-  Code2,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  Languages,
-  LockKeyhole,
-  LogIn,
-  LogOut,
-  Mail,
-  Menu,
-  Moon,
-  Play,
-  RotateCcw,
-  ShieldCheck,
-  Sparkles,
-  Sun,
-  UserPlus,
-  UserRound,
-  X,
-} from "lucide-react";
-import type { RootState } from "./app/store";
-import { logout, setCredentials } from "./features/auth/authSlice";
-import {
-  useGetCoursesQuery,
-  useGetDashboardQuery,
-  useLoginMutation,
-  useRegisterMutation,
-} from "./features/courses/coursesApi";
-import { courseResources, courses, type Course } from "./data/courseData";
-import { htmlLectures } from "./data/htmlLectures";
-import lessonCatalog from "./data/lessonCatalog.json";
-import { translate, type Language } from "./data/translations";
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useDispatch, useSelector } from 'react-redux'
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
+import Editor from '@monaco-editor/react'
+import { ArrowRight, BookOpen, Bot, CheckCircle2, Code2, ExternalLink, Eye, EyeOff, ImagePlus, LogIn, LogOut, Menu, Moon, Play, RotateCcw, Send, Sparkles, Sun, X } from 'lucide-react'
+import type { RootState } from './app/store'
+import { logout, setCredentials } from './features/auth/authSlice'
+import { useAskAiMutation, useGetCoursesQuery, useGetDashboardQuery, useLoginMutation, useRegisterMutation } from './features/courses/coursesApi'
+import { courseResources, courses, type Course } from './data/courseData'
+import lessonCatalog from './data/lessonCatalog.json'
+import { lessonVideoUrls, videoLessonsByCourse } from './data/lessonVideos'
+import { formatLessonCount, isLocale, translate, type Locale, type TranslationKey } from './data/translations'
 
-type LessonCatalogCourse = (typeof lessonCatalog.courses)[number];
-type LessonTopic = LessonCatalogCourse["topics"][number];
-type EditorFile = keyof LessonCatalogCourse["starterCode"];
-type LanguageContextValue = {
-  language: Language;
-  setLanguage: (language: Language) => void;
-};
+type LessonCatalogCourse = typeof lessonCatalog.courses[number]
+type LessonTopic = LessonCatalogCourse['topics'][number]
+type EditorFile = keyof LessonCatalogCourse['starterCode']
+type AiMessage = { role: 'user' | 'assistant'; text: string; imagePreviewUrl?: string }
+const COMPLETED_LESSONS_KEY = 'frondet-completed-lessons'
+const LAST_LESSON_KEY = 'frondet-last-lesson'
+const AI_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const AI_MAX_IMAGE_BYTES = 8 * 1024 * 1024
+const CURRENT_YEAR = new Date().getFullYear()
+const LocaleContext = createContext<Locale>('az')
 
-const LanguageContext = createContext<LanguageContextValue | null>(null);
-
-function useLanguage() {
-  const context = useContext(LanguageContext);
-  if (!context) throw new Error("LanguageContext is missing");
-  return context;
+function useLocale() {
+  return useContext(LocaleContext)
 }
 
-function useTranslator() {
-  const { language } = useLanguage();
-  return (text: string) => translate(language, text);
+function t(locale: Locale, key: TranslationKey) {
+  return translate(locale, key)
 }
 
-function getRequestErrorMessage(
-  error: FetchBaseQueryError | { message?: string } | undefined,
-) {
-  if (!error) return null;
-  if ("status" in error && error.status === "FETCH_ERROR") {
-    return "Serverlə əlaqə qurulmadı. Backend serverinin 5000 portunda işlədiyini yoxlayın.";
+function getApiErrorMessage(error: unknown, fallback: string, unavailable: string) {
+  if (typeof error !== 'object' || error === null) return fallback
+
+  if ('data' in error && typeof error.data === 'object' && error.data !== null
+    && 'message' in error.data && typeof error.data.message === 'string') {
+    return error.data.message
   }
-  if (
-    "data" in error &&
-    typeof error.data === "object" &&
-    error.data !== null &&
-    "message" in error.data &&
-    typeof error.data.message === "string"
-  ) {
-    return error.data.message;
+
+  if ('message' in error && typeof error.message === 'string') return error.message
+  if ('status' in error && (error.status === 'FETCH_ERROR' || error.status === 'PARSING_ERROR' || error.status === 404)) {
+    return unavailable
   }
-  return "Sorğu uğursuz oldu. Yenidən cəhd edin.";
+
+  return fallback
+}
+
+function getAiErrorMessage(error: unknown, locale: Locale) {
+  if (typeof error === 'object' && error !== null && 'data' in error
+    && typeof error.data === 'object' && error.data !== null
+    && 'code' in error.data && typeof error.data.code === 'string') {
+    if (error.data.code === 'AI_NOT_CONFIGURED') return t(locale, 'aiNotConfigured')
+    if (error.data.code === 'AI_QUOTA_EXCEEDED') return t(locale, 'aiQuotaExceeded')
+    if (error.data.code === 'AI_AUTH_FAILED') return t(locale, 'aiAuthFailed')
+    if (error.data.code === 'AI_PROVIDER_ERROR') return t(locale, 'aiProviderError')
+    if (error.data.code === 'AI_NETWORK_ERROR') return t(locale, 'aiNetworkError')
+  }
+
+  if (typeof error === 'object' && error !== null && 'status' in error) {
+    if (error.status === 'FETCH_ERROR') return t(locale, 'aiNetworkError')
+    if (typeof error.status === 'number' && error.status >= 500) return t(locale, 'aiProviderError')
+  }
+
+  return getApiErrorMessage(error, t(locale, 'aiError'), t(locale, 'apiUnavailable'))
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        reject(new Error('Image file could not be read as a data URL.'))
+        return
+      }
+
+      const separatorIndex = reader.result.indexOf(',')
+      if (separatorIndex === -1) {
+        reject(new Error('Image file returned an invalid data URL.'))
+        return
+      }
+
+      resolve(reader.result.slice(separatorIndex + 1))
+    }
+    reader.onerror = () => reject(reader.error ?? new Error('Image file could not be read.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+function DataNotice({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const locale = useLocale()
+  return (
+    <div className="data-notice" role="alert">
+      <span>{message}</span>
+      <button type="button" onClick={onRetry}>{t(locale, 'retry')}</button>
+    </div>
+  )
+}
+
+function readLocale(): Locale {
+  const stored = localStorage.getItem('frondet-language')
+  return stored && isLocale(stored) ? stored : 'az'
+}
+
+function readCompletedLessonIds(): string[] {
+  const stored = localStorage.getItem(COMPLETED_LESSONS_KEY)
+  if (!stored) return []
+
+  try {
+    const parsed: unknown = JSON.parse(stored)
+    return Array.isArray(parsed) && parsed.every((id) => typeof id === 'string') ? parsed : []
+  } catch (error) {
+    console.error('Saxlanmış dərs irəliləyişi oxunmadı.', error)
+    return []
+  }
+}
+
+function readLastLessonId() {
+  const stored = localStorage.getItem(LAST_LESSON_KEY)
+  return stored && lessonCatalog.courses.some((course) => course.topics.some((topic) => topic.id === stored))
+    ? stored
+    : null
 }
 
 function getYoutubeEmbedUrl(videoUrl: string) {
-  const url = new URL(videoUrl);
-  const videoId =
-    url.hostname === "youtu.be"
-      ? url.pathname.slice(1)
-      : ["youtube.com", "www.youtube.com", "m.youtube.com"].includes(
-            url.hostname,
-          )
-        ? url.searchParams.get("v")
-        : null;
+  const url = new URL(videoUrl)
+  const videoId = url.hostname === 'youtu.be'
+    ? url.pathname.slice(1)
+    : ['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)
+      ? url.searchParams.get('v')
+      : null
 
   if (!videoId || !/^[\w-]{11}$/.test(videoId)) {
-    throw new Error(`Unsupported YouTube video URL: ${videoUrl}`);
+    throw new Error(`Unsupported YouTube video URL: ${videoUrl}`)
   }
 
-  return `https://www.youtube-nocookie.com/embed/${videoId}`;
-}
-
-function highlightCode(source: string) {
-  const pattern =
-    /(<!--.*?-->|\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|<\/?[a-zA-Z][\w-]*|#[\da-fA-F]{3,8}\b|\b(?:const|let|var|function|return|if|else|new|class|async|await|true|false)\b|\b(?:color|background|background-color|font-family|padding|margin|display|position|border|width|height)(?=\s*:))/g;
-
-  return source.split(pattern).map((token, index) => {
-    let tokenClass = "";
-    if (/^(<!--|\/\/)/.test(token)) tokenClass = "code-comment";
-    else if (/^<\/?[a-zA-Z]/.test(token)) tokenClass = "code-tag";
-    else if (/^["'`]/.test(token)) tokenClass = "code-string";
-    else if (/^#/.test(token)) tokenClass = "code-value";
-    else if (
-      /^(const|let|var|function|return|if|else|new|class|async|await|true|false)$/.test(
-        token,
-      )
-    ) {
-      tokenClass = "code-keyword";
-    } else if (
-      /^(color|background|background-color|font-family|padding|margin|display|position|border|width|height)$/.test(
-        token,
-      )
-    ) {
-      tokenClass = "code-keyword";
-    }
-
-    return tokenClass ? (
-      <span key={index} className={tokenClass}>
-        {token}
-      </span>
-    ) : (
-      token
-    );
-  });
+  return `https://www.youtube-nocookie.com/embed/${videoId}`
 }
 
 function App() {
-  const [darkMode, setDarkMode] = useState(false);
-  const [language, setLanguage] = useState<Language>(() => {
-    const savedLanguage = window.localStorage.getItem("site-language");
-    return savedLanguage === "en" || savedLanguage === "ru"
-      ? savedLanguage
-      : "az";
-  });
-  const auth = useSelector((state: RootState) => state.auth);
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('frondet-theme') === 'dark')
+  const [locale, setLocale] = useState<Locale>(readLocale)
+  const auth = useSelector((state: RootState) => state.auth)
 
   useEffect(() => {
-    window.localStorage.setItem("site-language", language);
-    document.documentElement.lang = language;
-  }, [language]);
+    localStorage.setItem('frondet-theme', darkMode ? 'dark' : 'light')
+  }, [darkMode])
+
+  useEffect(() => {
+    localStorage.setItem('frondet-language', locale)
+    document.documentElement.lang = locale
+    document.title = t(locale, 'siteTitle')
+  }, [locale])
 
   return (
     <BrowserRouter>
-      <LanguageContext.Provider value={{ language, setLanguage }}>
-        <div
-          className={`frondet-app${darkMode ? " dark" : ""}`}
-          data-theme={darkMode ? "dark" : "light"}>
-          <AppLayout
-            darkMode={darkMode}
-            setDarkMode={setDarkMode}
-            user={auth.user}
-          />
-        </div>
-      </LanguageContext.Provider>
+      <div className={`frondet-app${darkMode ? ' theme-dark' : ''}`}>
+        <LocaleContext.Provider value={locale}>
+          <AppLayout darkMode={darkMode} setDarkMode={setDarkMode} setLocale={setLocale} user={auth.user} />
+        </LocaleContext.Provider>
+      </div>
     </BrowserRouter>
-  );
+  )
 }
 
-function AppLayout({
-  darkMode,
-  setDarkMode,
-  user,
-}: {
-  darkMode: boolean;
-  setDarkMode: (value: boolean) => void;
-  user: RootState["auth"]["user"];
-}) {
-  const dispatch = useDispatch();
-  const { language, setLanguage } = useLanguage();
-  const t = (text: string) => translate(language, text);
-  const { pathname } = useLocation();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const lessonTopics = lessonCatalog.courses.flatMap((course) =>
-    course.topics.flatMap((topic) =>
-      "id" in topic ? [{ id: topic.id, title: topic.title }] : [],
-    ),
-  );
-  const currentTopicId = pathname.startsWith("/ders/")
-    ? pathname.split("/")[2]
-    : undefined;
-  const currentTopicIndex = lessonTopics.findIndex(
-    (topic) => topic.id === currentTopicId,
-  );
-  const nextTopic =
-    currentTopicIndex < 0
-      ? lessonTopics.find((topic) => topic.id === "html-structure")
-      : lessonTopics[currentTopicIndex + 1];
-  const nextLessonPath = nextTopic ? `/ders/${nextTopic.id}` : "/courses";
-  const nextLessonTitle = nextTopic
-    ? `${t("Növbəti dərs")}: ${t(nextTopic.title)}`
-    : t("Bütün dərslər");
-  const navClass = ({ isActive }: { isActive: boolean }) =>
-    `rounded-md px-3 py-2 text-sm font-medium transition ${
-      isActive
-        ? darkMode
-          ? "bg-white text-[#20211f]"
-          : "bg-[#20211f] text-white"
-        : darkMode
-          ? "text-slate-200 hover:bg-slate-800"
-          : "text-slate-700 hover:bg-slate-200/70"
-    }`;
+function AppLayout({ darkMode, setDarkMode, setLocale, user }: { darkMode: boolean; setDarkMode: (value: boolean) => void; setLocale: (value: Locale) => void; user: RootState['auth']['user'] }) {
+  const dispatch = useDispatch()
+  const location = useLocation()
+  const locale = useLocale()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false)
+        menuButton.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', closeOnEscape)
+    return () => document.removeEventListener('keydown', closeOnEscape)
+  }, [menuOpen])
+
+  useEffect(() => {
+    const main = document.querySelector<HTMLElement>('.frondet-main')
+    const page = main?.firstElementChild
+    if (!main || !page) return
+
+    page.classList.add('route-enter')
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || typeof IntersectionObserver === 'undefined') {
+      return () => page.classList.remove('route-enter')
+    }
+
+    const revealTargets = main.querySelectorAll<HTMLElement>(
+      '.home-syllabus, .learning-section, .course-groups, .home-ai-callout, .home-playground, .page-intro, .catalog-course, .course-detail-heading, .course-video-layout, .lesson-workspace-layout, .lesson-workspace-content article, .ai-assistant-card, .auth-form, .register-intro, .admin-dashboard > .grid, .not-found',
+    )
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return
+        entry.target.classList.add('reveal-visible')
+        observer.unobserve(entry.target)
+      })
+    }, { threshold: 0, rootMargin: '0px 0px -6% 0px' })
+
+    revealTargets.forEach((target, index) => {
+      target.style.setProperty('--reveal-delay', `${(index % 4) * 70}ms`)
+      target.classList.add('reveal-pending')
+      observer.observe(target)
+    })
+
+    return () => {
+      observer.disconnect()
+      revealTargets.forEach((target) => {
+        target.classList.remove('reveal-pending', 'reveal-visible')
+        target.style.removeProperty('--reveal-delay')
+      })
+      page.classList.remove('route-enter')
+    }
+  }, [location.pathname])
+
+  const closeMenu = () => setMenuOpen(false)
+  const navClass = ({ isActive }: { isActive: boolean }) => `site-navlink${isActive ? ' active' : ''}`
+  const languageSelect = (id: string) => (
+    <label className="locale-control" htmlFor={id}>
+      <span className="sr-only">{t(locale, 'language')}</span>
+      <select id={id} className="locale-select" value={locale} onChange={(event) => {
+        const nextLocale = event.currentTarget.value
+        if (isLocale(nextLocale)) setLocale(nextLocale)
+      }}>
+        <option value="az">AZ</option>
+        <option value="en">EN</option>
+        <option value="ru">RU</option>
+      </select>
+    </label>
+  )
+  const navLinks = (
+    <>
+      <NavLink to="/" end className={navClass} onClick={closeMenu}>{t(locale, 'home')}</NavLink>
+      <NavLink to="/courses" className={navClass} onClick={closeMenu}>{t(locale, 'courses')}</NavLink>
+      <NavLink to="/ai" className={navClass} onClick={closeMenu}>{t(locale, 'aiAssistant')}</NavLink>
+      {user?.role === 'admin' && <NavLink to="/dashboard" className={navClass} onClick={closeMenu}>{t(locale, 'dashboard')}</NavLink>}
+    </>
+  )
 
   return (
     <>
-      <header
-        className={`site-header ${darkMode ? "border-b border-slate-800 bg-[#171916]" : "border-b border-slate-200 bg-white"}`}>
+      <a className="skip-link" href="#main-content">{t(locale, 'skip')}</a>
+      <header className="site-header">
         <div className="site-header-inner">
-          <NavLink
-            to="/"
-            className="brand-link"
-            aria-label="FRONDET ana səhifə">
-            <span className="brand-mark" aria-hidden="true">
-              F
-            </span>
-            <span className="brand-name">FRONDET</span>
-            <span className="brand-divider" aria-hidden="true" />
-            <span className="brand-description">{t("Frontend dərsləri")}</span>
+          <NavLink to="/" className="brand" aria-label={`FRONDET — ${t(locale, 'home').toLocaleLowerCase(locale)}`} onClick={closeMenu}>
+            <span className="brand-mark" aria-hidden="true">F</span>
+            <span>FRONDET</span>
           </NavLink>
-          <nav
-            aria-label={t("Əsas naviqasiya")}
-            className="site-nav hidden items-center gap-1 md:flex">
-            <NavLink to="/" className={navClass}>
-              {t("Ana səhifə")}
-            </NavLink>
-            <NavLink to="/courses" className={navClass}>
-              {t("Dərslər")}
-            </NavLink>
-            <NavLink to="/about" className={navClass}>
-              {t("Haqqında")}
-            </NavLink>
-            {user?.role === "admin" && (
-              <NavLink to="/dashboard" className={navClass}>
-                Dashboard
-              </NavLink>
-            )}
-          </nav>
-          <div className="site-actions flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMenuOpen(!menuOpen)}
-              className={`flex h-10 w-10 items-center justify-center rounded-md border md:hidden ${darkMode ? "border-slate-700 text-slate-100" : "border-slate-300 text-slate-800"}`}
-              aria-label={menuOpen ? t("Menyunu bağla") : t("Menyunu aç")}
-              aria-expanded={menuOpen}
-              aria-controls="mobile-navigation">
-              {menuOpen ? <X size={18} /> : <Menu size={18} />}
-            </button>
-            <button
-              type="button"
-              onClick={() => setDarkMode(!darkMode)}
-              className={`flex h-10 w-10 items-center justify-center rounded-md border ${darkMode ? "border-slate-700 bg-slate-800 text-yellow-300" : "border-slate-200 bg-slate-100 text-slate-700"}`}
-              aria-label={t("Mövzunu dəyiş")}
-              title={t("Mövzunu dəyiş")}>
-              {darkMode ? <Sun size={18} /> : <Moon size={18} />}
+
+          <nav className="desktop-nav" aria-label={t(locale, 'primaryNavigation')}>{navLinks}</nav>
+
+          <div className="header-actions">
+            {languageSelect('desktop-language')}
+            <button type="button" onClick={() => setDarkMode(!darkMode)} className="icon-button" aria-label={darkMode ? t(locale, 'themeLight') : t(locale, 'themeDark')}>
+              {darkMode ? <Sun size={19} /> : <Moon size={19} />}
             </button>
             {user ? (
-              <button
-                type="button"
-                onClick={() => dispatch(logout())}
-                className="inline-flex items-center gap-2 rounded-md bg-[#20211f] px-3 py-2 text-sm font-semibold text-white hover:bg-black">
-                <LogOut size={16} /> {t("Çıxış")}
+              <button type="button" onClick={() => dispatch(logout())} className="button button-secondary header-auth">
+                <LogOut size={17} /> {t(locale, 'logout')}
               </button>
             ) : (
-              <NavLink
-                to="/login"
-                className="hidden items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100 sm:inline-flex">
-                <LogIn size={16} /> {t("Giriş")}
-              </NavLink>
+              <div className="desktop-auth">
+                <NavLink to="/login" className="header-login"><LogIn size={17} /> {t(locale, 'login')}</NavLink>
+                <NavLink to="/register" className="button button-primary">{t(locale, 'register')}</NavLink>
+              </div>
             )}
-            {!user && (
-              <NavLink
-                to="/register"
-                className="site-register hidden items-center gap-2 px-3 py-2 text-sm font-semibold sm:inline-flex">
-                {t("Qeydiyyat")} <ArrowRight size={15} />
-              </NavLink>
-            )}
-            <label className="sr-only" htmlFor="language-select">
-              {t("Dil")}
-            </label>
-            <div className="flex h-10 items-center gap-1 rounded-md border border-slate-300 px-2 text-slate-700 dark:border-slate-700 dark:text-slate-200">
-              <Languages size={16} aria-hidden="true" />
-              <select
-                id="language-select"
-                aria-label={t("Dil")}
-                value={language}
-                onChange={(event) =>
-                  setLanguage(event.target.value as Language)
-                }
-                className="h-full cursor-pointer bg-transparent text-sm font-semibold outline-none">
-                <option value="az">AZ</option>
-                <option value="en">EN</option>
-                <option value="ru">RU</option>
-              </select>
-            </div>
+            <button
+              ref={menuButton}
+              type="button"
+              onClick={() => setMenuOpen(!menuOpen)}
+              className="icon-button menu-toggle"
+              aria-label={menuOpen ? t(locale, 'menuClose') : t(locale, 'menuOpen')}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-navigation"
+            >
+              {menuOpen ? <X size={20} /> : <Menu size={20} />}
+            </button>
           </div>
         </div>
         {menuOpen && (
-          <nav
-            id="mobile-navigation"
-            aria-label={t("Mobil naviqasiya")}
-            className="grid gap-1 border-t border-slate-200 px-4 py-3 md:hidden">
-            <NavLink
-              to="/"
-              onClick={() => setMenuOpen(false)}
-              className={navClass}>
-              {t("Ana səhifə")}
-            </NavLink>
-            <NavLink
-              to="/courses"
-              onClick={() => setMenuOpen(false)}
-              className={navClass}>
-              {t("Dərslər")}
-            </NavLink>
-            <NavLink
-              to="/about"
-              onClick={() => setMenuOpen(false)}
-              className={navClass}>
-              {t("Haqqında")}
-            </NavLink>
-            {!user && (
-              <>
-                <NavLink
-                  to="/login"
-                  onClick={() => setMenuOpen(false)}
-                  className={navClass}>
-                  {t("Giriş")}
-                </NavLink>
-                <NavLink
-                  to="/register"
-                  onClick={() => setMenuOpen(false)}
-                  className={navClass}>
-                  {t("Qeydiyyat")}
-                </NavLink>
-              </>
-            )}
+          <nav id="mobile-navigation" className="mobile-nav" aria-label={t(locale, 'primaryNavigation')}>
+            {languageSelect('mobile-language')}
+            {navLinks}
+            {user
+              ? <button type="button" onClick={() => { dispatch(logout()); closeMenu() }} className="button button-secondary">{t(locale, 'logout')}</button>
+              : <><NavLink to="/login" className="button button-secondary" onClick={closeMenu}>{t(locale, 'login')}</NavLink><NavLink to="/register" className="button button-primary" onClick={closeMenu}>{t(locale, 'register')}</NavLink></>}
           </nav>
         )}
       </header>
 
-      <main className="site-main mx-auto min-h-[70vh] max-w-7xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
+      <main id="main-content" className="frondet-main">
         <Routes>
-          <Route path="/" element={<HomePage darkMode={darkMode} />} />
-          <Route
-            path="/courses"
-            element={<CoursesPage darkMode={darkMode} />}
-          />
-          <Route
-            path="/courses/:courseId"
-            element={<CourseLessonPage darkMode={darkMode} />}
-          />
-          <Route
-            path="/courses/:courseId/lessons/:lessonIndex"
-            element={<CourseLessonPage darkMode={darkMode} />}
-          />
-          <Route
-            path="/ders/:id"
-            element={<LessonTopicPage darkMode={darkMode} />}
-          />
-          <Route path="/about" element={<AboutPage darkMode={darkMode} />} />
-          <Route
-            path="/contact"
-            element={<ContactPage darkMode={darkMode} />}
-          />
+          <Route path="/" element={<HomePage />} />
+          <Route path="/courses" element={<CoursesPage darkMode={darkMode} />} />
+          <Route path="/courses/:courseId" element={<CourseLessonPage darkMode={darkMode} />} />
+          <Route path="/courses/:courseId/lessons/:lessonIndex" element={<CourseLessonPage darkMode={darkMode} />} />
+          <Route path="/ders/:id" element={<LessonTopicPage darkMode={darkMode} />} />
+          <Route path="/about" element={<Navigate to="/" replace />} />
+          <Route path="/ai" element={<AiAssistantPage darkMode={darkMode} />} />
+          <Route path="/contact" element={<Navigate to="/ai" replace />} />
           <Route path="/login" element={<LoginPage darkMode={darkMode} />} />
-          <Route
-            path="/register"
-            element={<RegisterPage darkMode={darkMode} />}
-          />
-          <Route
-            path="/dashboard"
-            element={
-              user?.role === "admin" ? (
-                <DashboardPage darkMode={darkMode} />
-              ) : (
-                <Navigate to="/login" replace />
-              )
-            }
-          />
+          <Route path="/register" element={<RegisterPage darkMode={darkMode} />} />
+          <Route path="/dashboard" element={user?.role === 'admin' ? <DashboardPage darkMode={darkMode} /> : <Navigate to="/login" replace state={{ from: location }} />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>
-      <section
-        className={`continue-strip ${darkMode ? "border-t border-slate-800" : "border-t border-slate-200"}`}>
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-7 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-          <div>
-            <p className="text-xs font-semibold uppercase text-[#d95f3c]">
-              {t("Davam et")}
-            </p>
-            <p className="mt-1 text-lg font-semibold">
-              {nextTopic ? t(nextTopic.title) : t("Dərslərin siyahısı")}
-            </p>
-          </div>
-          <NavLink
-            to={nextLessonPath}
-            className="inline-flex min-h-11 items-center justify-center gap-2 self-start rounded-md bg-[#d95f3c] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#bd4d2e] sm:self-auto">
-            {nextLessonTitle} <ArrowRight size={17} />
-          </NavLink>
-        </div>
-      </section>
-      <footer
-        className={`site-footer ${darkMode ? "border-t border-slate-800 text-slate-400" : "border-t border-slate-200 text-slate-600"}`}>
-        <div className="site-footer-inner mx-auto max-w-7xl px-4 py-5 text-sm sm:px-6 lg:px-8">
-          <span>FRONDET</span>
-          <span>© 2026 · {t("Dərslər hamıya pulsuzdur.")}</span>
+      <footer className="site-footer">
+        <div className="site-footer-inner">
+          <Link to="/" className="brand"><span className="brand-mark" aria-hidden="true">F</span><span>FRONDET</span></Link>
+          <p>{t(locale, 'freeLessons')}</p>
+          <span>© {CURRENT_YEAR} FRONDET</span>
+          <Link to="/courses">{t(locale, 'courses')}</Link>
+          <Link to="/ai">{t(locale, 'aiAssistant')}</Link>
         </div>
       </footer>
     </>
-  );
+  )
 }
 
-function HomePage({ darkMode }: { darkMode: boolean }) {
-  const t = useTranslator();
-  const { data: courseData } = useGetCoursesQuery(undefined);
-  const trackList = courseData ?? courses;
-  const totalLessons = lessonCatalog.courses.reduce(
-    (total, course) => total + course.topics.length,
-    0,
-  );
-  const [completedLessonCount, setCompletedLessonCount] = useState(0);
-  const lessonPlan = [
-    {
-      topicId: "html-structure",
-      course: "HTML",
-      title: "Sənədin quruluşu",
-      duration: "15 dəq",
-    },
-    {
-      topicId: "html-semantic",
-      course: "HTML",
-      title: "Semantik teqlər",
-      duration: "20 dəq",
-    },
-    {
-      topicId: "css-foundations",
-      course: "CSS",
-      title: "Font, fon və rəng",
-      duration: "15 dəq",
-    },
-    {
-      topicId: "css-box-model",
-      course: "CSS",
-      title: "Box Model və Position",
-      duration: "20 dəq",
-    },
-  ];
-
-  useEffect(() => {
-    const progress = JSON.parse(
-      window.localStorage.getItem("lesson-progress") ?? "{}",
-    ) as Record<string, boolean>;
-    setCompletedLessonCount(Object.values(progress).filter(Boolean).length);
-  }, []);
+function HomePage() {
+  const locale = useLocale()
+  const { data: courseData, isError: coursesError, refetch } = useGetCoursesQuery(undefined)
+  const list = courseData ?? courses
+  const [completedLessonIds] = useState(readCompletedLessonIds)
+  const resumeLessonId = readLastLessonId()
+  const introductoryTopics = lessonCatalog.courses
+    .flatMap((course) => course.topics.map((topic) => ({ course, topic })))
+    .slice(0, 5)
 
   return (
-    <div className="home-page space-y-16 py-2 sm:space-y-20 sm:py-4">
-      <section className="home-hero grid items-center gap-10 lg:grid-cols-[0.95fr_1.05fr] lg:gap-16">
-        <div className="home-hero-copy space-y-6">
-          <p className="eyebrow">HTML · CSS · JAVASCRIPT · REACT</p>
-          <h1>
-            Öyrən. <em>Qur.</em>
-            <br />
-            Öz yolunu aç.
-          </h1>
-          <p
-            className={
-              darkMode
-                ? "max-w-xl text-base leading-7 text-slate-300"
-                : "max-w-xl text-base leading-7 text-slate-700"
-            }>
-            Vebin əsaslarından başlayıb işlək layihələrə doğru irəlilə. Hər
-            mövzunu izah et, kodda sına və nəticəni dərhal gör.
-          </p>
-          <div className="home-hero-actions">
-            <NavLink to="/ders/html-structure" className="button-primary">
-              {t("Dərsə başla")} <ArrowRight size={18} />
-            </NavLink>
-            <NavLink to="/courses" className="button-quiet">
-              {t("Bütün dərslər")} <ArrowRight size={15} />
-            </NavLink>
+    <div className="home-page">
+      <section className="home-hero">
+        <div className="home-hero-copy">
+          <h1>{t(locale, 'learn')} <span className="hero-verb">{t(locale, 'build')}<svg viewBox="0 0 170 18" aria-hidden="true" focusable="false"><path d="M3 12C40 3 98 3 166 10" /></svg></span> <span className="hero-wrap">{t(locale, 'openPath')}</span></h1>
+          <p>{t(locale, 'lead')}</p>
+          <div className="hero-actions">
+            <NavLink to={resumeLessonId ? `/ders/${resumeLessonId}` : '/ders/html-structure'} className="button button-primary">{resumeLessonId ? t(locale, 'resume') : t(locale, 'start')} <ArrowRight size={18} /></NavLink>
+            <NavLink to="/courses" className="button button-secondary">{t(locale, 'allCourses')}</NavLink>
           </div>
-          <p
-            className={`home-note ${
-              darkMode ? "text-sm text-slate-400" : "text-sm text-slate-600"
-            }`}>
-            Hamısı pulsuzdur. Mən Yevlaxdanam, dərsləri Azərbaycan dilində, sadə
-            dildə izah edirəm.
-          </p>
         </div>
-
-        <div className="home-demo overflow-hidden rounded-lg border border-slate-300 bg-[#20211f] text-white shadow-xl shadow-slate-900/10">
-          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3 text-sm">
-            <span className="font-semibold">{t("Düymə nümunəsi")}</span>
-            <span className="text-slate-400">HTML + CSS</span>
-          </div>
-          <div className="grid gap-0 sm:grid-cols-2">
-            <div className="border-b border-white/10 p-4 sm:border-b-0 sm:border-r">
-              <p className="mb-3 text-xs text-slate-400">index.html</p>
-              <pre className="overflow-x-auto text-xs leading-6 text-emerald-200">
-                <code>
-                  {'<button class="lesson-button">\n  Sına\n</button>'}
-                </code>
-              </pre>
-            </div>
-            <div className="p-4">
-              <p className="mb-3 text-xs text-slate-400">style.css</p>
-              <pre className="overflow-x-auto text-xs leading-6 text-sky-200">
-                <code>
-                  {
-                    ".lesson-button {\n  background: #d95f3c;\n  color: white;\n  padding: 12px 18px;\n  border: 0;\n}"
-                  }
-                </code>
-              </pre>
-            </div>
-          </div>
-          <div className="flex min-h-24 items-center justify-center border-t border-white/10 bg-white px-4">
-            <button
-              type="button"
-              className="rounded-sm bg-[#d95f3c] px-[18px] py-3 text-sm font-semibold text-white">
-              Sına
-            </button>
-          </div>
+        <div className="home-hero-visual">
+          <img
+            src="/images/home-learning-tech.png"
+            width={1075}
+            height={768}
+            alt={t(locale, 'homeVisualAlt')}
+            decoding="async"
+          />
         </div>
       </section>
 
-      <section className="home-lessons grid gap-10 lg:grid-cols-[1.2fr_0.8fr] lg:gap-16">
-        <div>
-          <p className="text-sm font-semibold text-[#d95f3c]">
-            {t("DƏRS PLANI")}
-          </p>
-          <h2 className="mt-2 font-serif text-3xl font-bold">
-            {t("Mövzular və müddət")}
-          </h2>
-          <ol
-            className={
-              darkMode
-                ? "mt-6 divide-y divide-slate-800 border-y border-slate-800"
-                : "mt-6 divide-y divide-slate-200 border-y border-slate-200"
-            }>
-            {lessonPlan.map((lesson, index) => (
-              <li key={lesson.topicId}>
-                <NavLink
-                  to={`/ders/${lesson.topicId}`}
-                  className="group flex min-h-16 items-center gap-4 py-3">
-                  <span className="font-mono text-sm text-[#d95f3c]">
-                    0{index + 1}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span
-                      className={
-                        darkMode
-                          ? "block text-xs text-slate-400"
-                          : "block text-xs text-slate-500"
-                      }>
-                      {t(lesson.course)}
-                    </span>
-                    <span className="mt-1 block font-semibold group-hover:text-[#bd4d2e]">
-                      {t(lesson.title)}
-                    </span>
-                  </span>
-                  <span
-                    className={
-                      darkMode
-                        ? "whitespace-nowrap text-sm text-slate-400"
-                        : "whitespace-nowrap text-sm text-slate-500"
-                    }>
-                    {t(lesson.duration)}
-                  </span>
-                  <ArrowRight
-                    size={16}
-                    className="hidden text-[#d95f3c] group-hover:block"
-                  />
-                </NavLink>
-              </li>
-            ))}
-          </ol>
-        </div>
+      <HomePlayground />
 
-        <aside
-          className={
-            darkMode
-              ? "self-start border-l-4 border-[#8da47b] bg-[#222720] p-5 sm:p-6"
-              : "self-start border-l-4 border-[#718b5e] bg-[#edf1e9] p-5 sm:p-6"
-          }>
-          <p className="font-serif text-xl font-bold">
-            {t("Bu gün nə öyrənəcəksən")}
-          </p>
-          <ul className="mt-4 space-y-3 text-sm leading-6">
-            <li className="flex gap-3">
-              <CheckCircle2
-                size={17}
-                className="mt-1 shrink-0 text-[#718b5e]"
-              />{" "}
-              {t("HTML sənədinin əsas hissələrini qurmağı")}
-            </li>
-            <li className="flex gap-3">
-              <CheckCircle2
-                size={17}
-                className="mt-1 shrink-0 text-[#718b5e]"
-              />{" "}
-              {t("Semantik teqlərin nə üçün istifadə olunduğunu")}
-            </li>
-            <li className="flex gap-3">
-              <CheckCircle2
-                size={17}
-                className="mt-1 shrink-0 text-[#718b5e]"
-              />{" "}
-              {t("Sadə düyməyə CSS tətbiq etməyi")}
-            </li>
-          </ul>
-        </aside>
-      </section>
+      {coursesError && <DataNotice message={t(locale, 'usingLocalCourses')} onRetry={refetch} />}
 
-      <section className="home-featured">
+      <section className="home-syllabus" aria-labelledby="syllabus-heading">
         <div className="section-heading">
-          <div>
-            <p className="eyebrow">{t("SEÇİLMİŞ DƏRSLƏR")}</p>
-            <h2 className="mt-2 font-serif text-3xl font-bold">
-              {t("Kod yaz, nəticəni gör")}
-            </h2>
-          </div>
-          <NavLink
-            to="/courses"
-            className="text-sm font-semibold underline decoration-slate-400 underline-offset-4">
-            {t("Kursların hamısı")}{" "}
-            <ArrowRight className="ml-1 inline" size={15} />
-          </NavLink>
+          <h2 id="syllabus-heading">{t(locale, 'syllabus')}</h2>
+          <NavLink to="/courses" className="text-link">{t(locale, 'allCourses')} <ArrowRight size={16} /></NavLink>
         </div>
-        <div className="grid gap-6 lg:grid-cols-12 lg:items-stretch">
-          <article
-            className={
-              darkMode
-                ? "border border-slate-700 bg-slate-900 p-6 sm:p-8 lg:col-span-5"
-                : "border border-slate-200 bg-white p-6 sm:p-8 lg:col-span-5"
-            }>
-            <p className="font-mono text-sm text-[#d95f3c]">
-              {t("01 / STRUKTUR")}
-            </p>
-            <h3 className="mt-5 font-serif text-3xl font-bold">HTML</h3>
-            <p
-              className={
-                darkMode
-                  ? "mt-3 max-w-sm leading-7 text-slate-300"
-                  : "mt-3 max-w-sm leading-7 text-slate-600"
-              }>
-              {t(
-                "Başlıq, mətn, keçid və semantik bölmələrlə səhifənin skeletini yarat.",
-              )}
-            </p>
-            <NavLink
-              to="/ders/html-structure"
-              className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#d95f3c]">
-              {t("HTML dərsinə keç")} <ArrowRight size={16} />
+        <div className="lesson-list">
+          {introductoryTopics.map(({ course, topic }, index) => (
+            <NavLink className="lesson-row" to={`/ders/${topic.id}`} key={topic.id}>
+              <span className="lesson-order">{String(index + 1).padStart(2, '0')}</span>
+              <span className="lesson-topic" lang="az">{course.title}</span>
+              <span className="lesson-title" lang="az">{topic.title}</span>
+              <span className="lesson-completion-slot">{completedLessonIds.includes(topic.id) && <CheckCircle2 className="lesson-complete" size={18} aria-label="Tamamlanıb" />}</span>
+              <ArrowRight className="lesson-arrow" size={18} />
             </NavLink>
-          </article>
-          <article
-            className={
-              darkMode
-                ? "border-y border-slate-700 py-6 lg:col-span-3 lg:border-y-0 lg:border-l lg:px-6"
-                : "border-y border-slate-200 py-6 lg:col-span-3 lg:border-y-0 lg:border-l lg:px-6"
-            }>
-            <p className="font-mono text-sm text-[#718b5e]">
-              {t("02 / DÜZÜLÜŞ")}
-            </p>
-            <h3 className="mt-5 font-serif text-3xl font-bold">CSS</h3>
-            <p
-              className={
-                darkMode
-                  ? "mt-3 leading-7 text-slate-300"
-                  : "mt-3 leading-7 text-slate-600"
-              }>
-              {t("Rəng, boşluq və Flexbox ilə elementləri nizama sal.")}
-            </p>
-            <NavLink
-              to="/ders/css-foundations"
-              className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#d95f3c]">
-              {t("CSS dərsinə keç")} <ArrowRight size={16} />
-            </NavLink>
-          </article>
-          <article className="bg-[#20211f] p-6 text-white sm:p-8 lg:col-span-4">
-            <p className="font-mono text-sm text-[#e2a38e]">
-              {t("03 / İNTERAKTİVLİK")}
-            </p>
-            <h3 className="mt-5 font-serif text-3xl font-bold">JavaScript</h3>
-            <pre className="mt-4 overflow-x-auto text-xs leading-6 text-emerald-200">
-              <code>
-                {
-                  "button.addEventListener('click', () => {\n  console.log('Klikləndi')\n})"
-                }
-              </code>
-            </pre>
-            <NavLink
-              to="/courses"
-              className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-white underline decoration-white/50 underline-offset-4">
-              {t("JavaScript kursuna bax")} <ArrowRight size={16} />
-            </NavLink>
-          </article>
-        </div>
-      </section>
-
-      <section className="home-why">
-        <div className="home-why-intro">
-          <p className="eyebrow">{t("NİYƏ FRONDET")}</p>
-          <h2>{t("Öyrənmə prosesini sadələşdir.")}</h2>
-        </div>
-        <div className="home-why-points">
-          <article>
-            <span>01</span>
-            <h3>{t("Öz dilində öyrən")}</h3>
-            <p>
-              {t("Mövzular Azərbaycan dilində sadə və ardıcıl izah olunur.")}
-            </p>
-          </article>
-          <article>
-            <span>02</span>
-            <h3>{t("Dərhal praktikaya keç")}</h3>
-            <p>
-              {t("Brauzerdəki redaktor və tapşırıqlarla yazdığın kodu yoxla.")}
-            </p>
-          </article>
-          <article>
-            <span>03</span>
-            <h3>{t("Öz tempində irəlilə")}</h3>
-            <p>
-              {t("Mövzunu seç, dərsi tamamla və öyrənmə yolunu davam etdir.")}
-            </p>
-          </article>
-        </div>
-      </section>
-
-      <section className="home-courses">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">{t("SONRAKI MƏRHƏLƏ")}</p>
-            <h2>{t("Daha dərin mövzular, eyni praktik yanaşma")}</h2>
-          </div>
-          <NavLink to="/courses">
-            {t("Kursların hamısı")}{" "}
-            <ArrowRight className="ml-1 inline" size={15} />
-          </NavLink>
-        </div>
-        <div className="course-grid">
-          {trackList
-            .filter(
-              (course: Course) => !["html", "css", "js"].includes(course.id),
-            )
-            .map((course: Course, index: number) => {
-              const lessonCount =
-                lessonCatalog.courses.find((item) => item.id === course.id)
-                  ?.topics.length ?? course.lessons.length;
-              const mark = ["async", "R", "TS"][index % 3];
-
-              return (
-                <NavLink
-                  key={course.id}
-                  to={`/courses/${course.id}`}
-                  className="course-tile">
-                  <div className="course-tile-code" aria-hidden="true">
-                    <span>{mark}</span>
-                    <span>{String(index + 4).padStart(2, "0")}</span>
-                  </div>
-                  <p className="eyebrow">{t(course.category)}</p>
-                  <h3>{t(course.title)}</h3>
-                  <p>{t(course.description)}</p>
-                  <div className="course-tile-meta">
-                    <span>{t(course.level)}</span>
-                    <span>
-                      {lessonCount} {t("dərs")}
-                    </span>
-                  </div>
-                </NavLink>
-              );
-            })}
-        </div>
-      </section>
-
-      <section className="home-method">
-        <div>
-          <p className="eyebrow">{t("ÖYRƏNMƏ METODU")}</p>
-          <h2>{t("Bilik praktikada möhkəmlənir")}</h2>
-        </div>
-        <div className="method-list">
-          {[
-            ["01", "Anla", "Mövzunu mühazirə və video ilə addım-addım öyrən."],
-            ["02", "Sına", "Brauzerdəki redaktorda kodu yaz və nəticəyə bax."],
-            [
-              "03",
-              "Möhkəmləndir",
-              "Tapşırığı tamamla, meyarlarla özünü yoxla.",
-            ],
-          ].map(([number, title, description]) => (
-            <article key={number} className="method-step">
-              <span>{number}</span>
-              <h3>{t(title)}</h3>
-              <p>{t(description)}</p>
-            </article>
           ))}
         </div>
       </section>
 
-      <section className="home-progress">
-        <div>
-          <p className="eyebrow">{t("SƏNİN ÖYRƏNMƏ YOLUN")}</p>
-          <h2>{t("Kiçik addımlar, real irəliləyiş")}</h2>
-          <p>{t("Tamamladığın dərslər bu brauzerdə yadda saxlanılır.")}</p>
-        </div>
-        <div>
-          <div className="progress-number">
-            <span>{Math.min(completedLessonCount, totalLessons)}</span>
-            <span>
-              / {totalLessons} {t("dərs tamamlandı")}
-            </span>
-          </div>
-          <div
-            className="progress-track"
-            role="progressbar"
-            aria-label={t("Dərslərin tamamlanma faizi")}
-            aria-valuemin={0}
-            aria-valuemax={totalLessons}
-            aria-valuenow={Math.min(completedLessonCount, totalLessons)}>
-            <span
-              style={{
-                width: `${totalLessons ? Math.min((completedLessonCount / totalLessons) * 100, 100) : 0}%`,
-              }}
-            />
+      <section className="learning-section">
+        <div className="learning-inner">
+          <div className="learning-story">
+            <p className="eyebrow">{t(locale, 'teachingApproach')}</p>
+            <h2>{t(locale, 'today')}</h2>
+            <p className="learning-copy">{t(locale, 'learningCopy')}</p>
+            <ol className="learning-steps">
+              <li><span>01</span><strong>{t(locale, 'understand')}</strong><span>{t(locale, 'understandCopy')}</span></li>
+              <li><span>02</span><strong>{t(locale, 'try')}</strong><span>{t(locale, 'tryCopy')}</span></li>
+              <li><span>03</span><strong>{t(locale, 'reinforce')}</strong><span>{t(locale, 'reinforceCopy')}</span></li>
+            </ol>
           </div>
         </div>
       </section>
 
-      <section className="home-final-cta">
-        <p className="eyebrow">{t("İLK ADDIM")}</p>
-        <h2>{t("Növbəti layihənə bu gün başla.")}</h2>
-        <NavLink to="/ders/html-structure" className="button-primary">
-          {t("Dərsə başla")} <ArrowRight size={17} />
+      <section className="course-groups">
+        <div className="section-heading">
+          <div><p className="eyebrow">{t(locale, 'learningPath')}</p><h2>{t(locale, 'coursesTitle')}</h2></div>
+          <NavLink to="/courses" className="text-link">{t(locale, 'courseProgram')} <ArrowRight size={16} /></NavLink>
+        </div>
+        {(['beginner', 'intermediate', 'advanced'] as const).map((levelKey) => {
+          const level = t(locale, levelKey)
+          const sourceLevel = { beginner: 'Başlanğıc', intermediate: 'Orta', advanced: 'İrəli' }[levelKey]
+          const levelCourses = list.filter((course: Course) => course.level === sourceLevel)
+          if (!levelCourses.length) return null
+          return (
+            <div className="course-level" key={level}>
+              <h3>{level}</h3>
+              <div className="course-level-list">
+                {levelCourses.map((course: Course) => {
+                  const topicCount = lessonCatalog.courses.find((item) => item.id === course.id)?.topics.length ?? course.lessons.length
+                  return (
+                    <NavLink to={`/courses/${course.id}`} className="course-list-row" key={course.id}>
+                      <span><strong>{course.title}</strong><small lang={courseData ? 'en' : 'az'}>{course.description}</small></span>
+                      <span className="course-count">{formatLessonCount(locale, topicCount)}</span>
+                      <ArrowRight className="lesson-arrow" size={18} />
+                    </NavLink>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        })}
+      </section>
+
+      <section className="home-ai-callout" aria-labelledby="home-ai-heading">
+        <span className="home-ai-icon" aria-hidden="true"><Bot size={24} strokeWidth={1.7} /></span>
+        <div className="home-ai-copy">
+          <p className="eyebrow">{t(locale, 'aiEyebrow')}</p>
+          <h2 id="home-ai-heading">{t(locale, 'aiTitle')}</h2>
+          <p>{t(locale, 'aiDescription')}</p>
+        </div>
+        <NavLink to="/ai" className="button button-primary">
+          {t(locale, 'aiAssistant')} <ArrowRight size={18} />
         </NavLink>
       </section>
     </div>
-  );
+  )
 }
 
 function CoursesPage({ darkMode }: { darkMode: boolean }) {
-  const t = useTranslator();
-  const { data } = useGetCoursesQuery(undefined);
-  const list = data ?? courses;
+  const locale = useLocale()
+  const { data, isError: coursesError, refetch } = useGetCoursesQuery(undefined)
+  const list: Course[] = data ?? courses
+  const descriptionLanguage = data ? 'en' : 'az'
+  const [activeCourse, setActiveCourse] = useState(list[0]?.id ?? '')
+  const [completedLessonIds] = useState(readCompletedLessonIds)
+
+  useEffect(() => {
+    const sections = list
+      .map((course: Course) => document.getElementById(course.id))
+      .filter((section): section is HTMLElement => section !== null)
+    if (!sections.length) return
+
+    const observer = new IntersectionObserver((entries) => {
+      const visibleSection = entries
+        .filter((entry) => entry.isIntersecting)
+        .sort((first, second) => first.boundingClientRect.top - second.boundingClientRect.top)[0]
+      if (visibleSection) setActiveCourse(visibleSection.target.id)
+    }, { rootMargin: '-15% 0px -70% 0px' })
+
+    sections.forEach((section) => observer.observe(section))
+    return () => observer.disconnect()
+  }, [list])
 
   return (
-    <div className="courses-page space-y-12">
-      <header className="max-w-3xl">
-        <p className="eyebrow">HTML · CSS · JAVASCRIPT · REACT</p>
-        <h1 className="mt-2 font-serif text-4xl font-bold">
-          {t("Kurs proqramı")}
-        </h1>
-        <p
-          className={
-            darkMode
-              ? "mt-3 leading-7 text-slate-300"
-              : "mt-3 leading-7 text-slate-600"
-          }>
-          Kurslar hamısı pulsuzdur. Dərsi istədiyin nöqtədən aç, kodu yazıb
-          nəticəni birbaşa yoxla.
-        </p>
+    <div className={`catalog-page${darkMode ? ' catalog-dark' : ''}`}>
+      <header className="page-intro">
+        <p className="eyebrow">{t(locale, 'learningPath')}</p>
+        <h1>{t(locale, 'courseProgram')}</h1>
+        <p>{t(locale, 'catalogIntro')}</p>
       </header>
-
-      <div className="space-y-12">
-        {list.map((course: Course) => (
-          <section
-            key={course.id}
-            className={`course-list ${
-              darkMode
-                ? "border-t border-slate-700 pt-6"
-                : "border-t border-slate-200 pt-6"
-            }`}>
-            <header className="flex flex-wrap items-start justify-between gap-4">
-              <div className="max-w-3xl">
-                <p className="eyebrow">{t(course.category)}</p>
-                <h2 className="mt-2 font-serif text-3xl font-bold">
-                  {t(course.title)}
-                </h2>
-                <p
-                  className={
-                    darkMode
-                      ? "mt-2 leading-6 text-slate-300"
-                      : "mt-2 leading-6 text-slate-600"
-                  }>
-                  {t(course.description)}
-                </p>
-              </div>
-              <span
-                className={
-                  darkMode
-                    ? "whitespace-nowrap pt-1 text-sm text-slate-400"
-                    : "whitespace-nowrap pt-1 text-sm text-slate-500"
-                }>
-                {t(course.duration)}
-              </span>
-            </header>
-
-            <ol className="mt-5 grid gap-x-10 sm:grid-cols-2">
-              {(
-                lessonCatalog.courses.find((item) => item.id === course.id)
-                  ?.topics ?? []
-              ).map((topic, index) => (
-                <li
-                  key={topic.id}
-                  className={
-                    darkMode
-                      ? "border-b border-slate-800"
-                      : "border-b border-slate-200"
-                  }>
-                  <NavLink
-                    to={`/ders/${topic.id}`}
-                    className="group flex min-h-16 items-center gap-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d95f3c]">
-                    <span className="font-mono text-sm text-[#d95f3c]">
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span
-                        className={
-                          darkMode
-                            ? "block text-xs text-slate-400"
-                            : "block text-xs text-slate-500"
-                        }>
-                        {"label" in topic && typeof topic.label === "string"
-                          ? t(topic.label)
-                          : t(course.title)}
+      {coursesError && <DataNotice message={t(locale, 'usingLocalCourses')} onRetry={refetch} />}
+      <details className="catalog-mobile-index">
+        <summary>{t(locale, 'chooseCourse')}</summary>
+        <nav aria-label={t(locale, 'courseProgram')}>
+          {list.map((course: Course) => {
+            const count = lessonCatalog.courses.find((item) => item.id === course.id)?.topics.length ?? course.lessons.length
+            return <a key={course.id} href={`#${course.id}`}><span>{course.category}</span><small>{count}</small></a>
+          })}
+        </nav>
+      </details>
+      <div className="catalog-layout">
+        <nav className="course-index" aria-label={t(locale, 'courseProgram')}>
+          <h2>{t(locale, 'program')}</h2>
+          {list.map((course: Course) => {
+            const count = lessonCatalog.courses.find((item) => item.id === course.id)?.topics.length ?? course.lessons.length
+            return <a className={activeCourse === course.id ? 'index-active' : ''} key={course.id} href={`#${course.id}`} aria-current={activeCourse === course.id ? 'location' : undefined} onClick={() => setActiveCourse(course.id)}><span>{course.category}</span><small>{count}</small></a>
+          })}
+        </nav>
+        <div className="catalog-courses">
+          {list.map((course: Course) => {
+            const topics = lessonCatalog.courses.find((item) => item.id === course.id)?.topics ?? []
+            return (
+              <section className="catalog-course" id={course.id} key={course.id} onMouseEnter={() => setActiveCourse(course.id)}>
+                <div className="catalog-course-heading">
+                  <div>                  <p className="eyebrow">{course.category}</p><h2><NavLink to={`/courses/${course.id}`}>{course.title}</NavLink></h2></div>
+                  <span>{formatLessonCount(locale, topics.length || course.lessons.length)}</span>
+                </div>
+                <p className="catalog-description" lang={descriptionLanguage}>{course.description}</p>
+                <div className="lesson-list">
+                  {topics.length ? topics.map((topic, index) => (
+                    <NavLink className="lesson-row catalog-lesson-row" to={`/ders/${topic.id}`} key={topic.id}>
+                      <span className="lesson-order">{String(index + 1).padStart(2, '0')}</span>
+                      <span className="lesson-title" lang="az">{topic.title}</span>
+                      <span className="catalog-lesson-meta">
+                        {completedLessonIds.includes(topic.id) && <CheckCircle2 className="lesson-complete" size={18} aria-label="Tamamlanıb" />}
+                        {lessonVideoUrls[topic.id] && <span className="video-available">{t(locale, 'videoLesson')}</span>}
                       </span>
-                      <span className="mt-1 block font-semibold group-hover:text-[#d95f3c]">
-                        {t(topic.title)}
-                      </span>
-                    </span>
-                    <ArrowRight
-                      size={17}
-                      className="shrink-0 text-[#d95f3c] transition-transform group-hover:translate-x-1"
-                    />
-                  </NavLink>
-                </li>
-              ))}
-            </ol>
-          </section>
-        ))}
+                      <ArrowRight className="lesson-arrow" size={18} />
+                    </NavLink>
+                  )) : course.lessons.map((lesson, index) => (
+                    <NavLink className="lesson-row catalog-lesson-row" to={`/courses/${course.id}/lessons/${index}`} key={lesson}>
+                      <span className="lesson-order">{String(index + 1).padStart(2, '0')}</span>
+                      <span className="lesson-title">{lesson}</span>
+                      <span className="catalog-lesson-meta" />
+                      <ArrowRight className="lesson-arrow" size={18} />
+                    </NavLink>
+                  ))}
+                </div>
+              </section>
+            )
+          })}
+        </div>
       </div>
     </div>
-  );
+  )
+}
+
+function HomePlayground() {
+  const locale = useLocale()
+  const [ran, setRan] = useState(false)
+
+  return (
+    <section className="home-playground" aria-label={t(locale, 'codeDemo')}>
+      <div className="demo-editor">
+        <div className="demo-toolbar"><span>index.html</span><span>style.css</span></div>
+        <pre><code><span className="code-tag">&lt;button</span> <span className="code-attr">class</span>=<span className="code-string">"demo"</span><span className="code-tag">&gt;</span>{'\n  '}Sına{'\n'}<span className="code-tag">&lt;/button&gt;</span>{'\n\n'}<span className="code-selector">.demo</span> {'{'}{'\n  '}<span className="code-property">background</span>: <span className="code-string">#07543f</span>;{'\n  '}<span className="code-property">color</span>: <span className="code-string">white</span>;{'\n'}{'}'}</code></pre>
+        <span className="demo-readonly">{t(locale, 'readOnlySample')}</span>
+      </div>
+      <div className="demo-output">
+        <div className="demo-toolbar"><span>{t(locale, 'result')}</span><span className="output-dot" aria-hidden="true" /></div>
+        <div className="demo-canvas">
+          <button type="button" className="demo-button" onClick={() => setRan(true)}>Sına</button>
+          <p aria-live="polite" className="demo-status">{ran ? t(locale, 'demoWorked') : t(locale, 'demoIdle')}</p>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function NotFoundPage() {
+  const locale = useLocale()
+  return (
+    <section className="not-found">
+      <p className="eyebrow">{t(locale, 'notFoundEyebrow')}</p>
+      <h1>{t(locale, 'notFoundTitle')}</h1>
+      <p>{t(locale, 'notFoundCopy')}</p>
+      <div className="hero-actions">
+        <NavLink to="/" className="button button-primary">{t(locale, 'homeLink')}</NavLink>
+        <NavLink to="/courses" className="button button-secondary">{t(locale, 'courseProgram')}</NavLink>
+      </div>
+    </section>
+  )
 }
 
 function LessonTopicPage({ darkMode }: { darkMode: boolean }) {
-  const { id } = useParams();
+  const { id } = useParams()
   const entry = lessonCatalog.courses
     .flatMap((course) => course.topics.map((topic) => ({ course, topic })))
-    .find((item) => item.topic.id === id);
+    .find((item) => item.topic.id === id)
 
-  if (!entry) return <Navigate to="/courses" replace />;
+  if (!entry) return <Navigate to="/courses" replace />
 
-  return (
-    <LessonWorkspace
-      key={entry.topic.id}
-      darkMode={darkMode}
-      course={entry.course}
-      topic={entry.topic}
-    />
-  );
+  return <LessonWorkspace key={entry.topic.id} darkMode={darkMode} course={entry.course} topic={entry.topic} />
 }
 
-function LessonWorkspace({
-  darkMode,
-  course,
-  topic,
-}: {
-  darkMode: boolean;
-  course: LessonCatalogCourse;
-  topic: LessonTopic;
-}) {
-  const t = useTranslator();
-  const [activeTab, setActiveTab] = useState<"lecture" | "editor" | "task">(
-    "lecture",
-  );
-  const [code, setCode] = useState<Record<EditorFile, string>>({
-    ...course.starterCode,
-  });
-  const [activeFile, setActiveFile] = useState<EditorFile>("html");
-  const [preview, setPreview] = useState("");
-  const [checkResult, setCheckResult] = useState<{
-    results: boolean[];
-    passed: boolean;
-  } | null>(null);
-  const [noteText, setNoteText] = useState("");
-  const [noteTime, setNoteTime] = useState(0);
-  const [notes, setNotes] = useState<
-    Array<{ id: string; time: number; text: string }>
-  >([]);
-  const [transcriptQuery, setTranscriptQuery] = useState("");
-  const [quizAnswer, setQuizAnswer] = useState<number | null>(null);
-  const [commentText, setCommentText] = useState("");
-  const [comments, setComments] = useState<
-    Array<{ id: string; text: string; date: string }>
-  >([]);
-  const [completed, setCompleted] = useState(false);
-  const videoFrameRef = useRef<HTMLIFrameElement>(null);
-  const files = Object.keys(code) as EditorFile[];
-  const topicVideoUrl = "videoUrl" in topic ? topic.videoUrl : course.videoUrl;
-  const topicLabel = "label" in topic ? topic.label : null;
-  const courseLessonIndex = course.topics.findIndex(
-    (lesson) => lesson.id === topic.id,
-  );
-  const previousTopic = course.topics[courseLessonIndex - 1];
-  const followingTopic = course.topics[courseLessonIndex + 1];
-  const detailedLecture = "id" in topic ? htmlLectures[topic.id] : undefined;
-  const topicDetails = topic as unknown as {
-    transcript?: Array<{ time: number; text: string }>;
-    quiz?: Array<{ question: string; options: string[]; answer: number }>;
-  };
-  const transcript =
-    topicDetails.transcript ??
-    topic.lecture
-      .split(/(?<=[.!?])\s+/)
-      .map((text, index) => ({ time: index * 30, text }));
-  const quiz = topicDetails.quiz ?? [
-    {
-      question: `${topic.title} mövzusunun əsas məqsədi nədir?`,
-      options: [
-        "Sadəcə kodu yadda saxlamaq",
-        "Mövzunu praktikada tətbiq etmək",
-        "Qrafik dizayn etmək",
-      ],
-      answer: 1,
-    },
-  ];
+function LessonWorkspace({ darkMode, course, topic }: { darkMode: boolean; course: LessonCatalogCourse; topic: LessonTopic }) {
+  const locale = useLocale()
+  const [activeTab, setActiveTab] = useState<'lecture' | 'editor' | 'task'>('lecture')
+  const [activePlaygroundPanel, setActivePlaygroundPanel] = useState<'code' | 'result'>('code')
+  const [code, setCode] = useState<Record<EditorFile, string>>({ ...course.starterCode })
+  const [activeFile, setActiveFile] = useState<EditorFile>('html')
+  const [preview, setPreview] = useState('')
+  const [runStatus, setRunStatus] = useState('')
+  const [checkResult, setCheckResult] = useState<{ results: boolean[]; passed: boolean } | null>(null)
+  const [completedLessonIds, setCompletedLessonIds] = useState(readCompletedLessonIds)
+  const videoUrl = lessonVideoUrls[topic.id]
+  const files = Object.keys(code) as EditorFile[]
+  const completed = completedLessonIds.includes(topic.id)
+  const topicIndex = course.topics.findIndex((item) => item.id === topic.id)
+  const previousTopic = course.topics[topicIndex - 1]
+  const nextTopic = course.topics[topicIndex + 1]
 
   useEffect(() => {
-    const progress = JSON.parse(
-      window.localStorage.getItem("lesson-progress") ?? "{}",
-    ) as Record<string, boolean>;
-    setCompleted(Boolean(progress[topic.id]));
-    setNotes(
-      JSON.parse(
-        window.localStorage.getItem(`lesson-notes:${topic.id}`) ?? "[]",
-      ),
-    );
-    setComments(
-      JSON.parse(
-        window.localStorage.getItem(`lesson-comments:${topic.id}`) ?? "[]",
-      ),
-    );
-  }, [topic.id]);
+    localStorage.setItem(LAST_LESSON_KEY, topic.id)
+  }, [topic.id])
 
   useEffect(() => {
-    const frame = videoFrameRef.current;
-    if (!frame) return;
-
-    const syncPlaybackTime = (event: MessageEvent) => {
-      if (
-        event.source !== frame.contentWindow ||
-        event.origin !== "https://www.youtube-nocookie.com"
-      ) {
-        return;
-      }
-
-      try {
-        const message = JSON.parse(String(event.data)) as {
-          event?: string;
-          info?: { currentTime?: number };
-        };
-        if (
-          message.event === "infoDelivery" &&
-          typeof message.info?.currentTime === "number"
-        ) {
-          setNoteTime(Math.floor(message.info.currentTime));
-        }
-      } catch {
-        // Ignore non-JSON messages from the embedded player.
-      }
-    };
-
-    const requestPlaybackTime = window.setInterval(() => {
-      frame.contentWindow?.postMessage(
-        JSON.stringify({ event: "command", func: "getCurrentTime", args: [] }),
-        "https://www.youtube-nocookie.com",
-      );
-    }, 1000);
-
-    window.addEventListener("message", syncPlaybackTime);
-    return () => {
-      window.clearInterval(requestPlaybackTime);
-      window.removeEventListener("message", syncPlaybackTime);
-    };
-  }, [topic.id]);
-
-  const seekVideo = (seconds: number) => {
-    videoFrameRef.current?.contentWindow?.postMessage(
-      JSON.stringify({
-        event: "command",
-        func: "seekTo",
-        args: [seconds, true],
-      }),
-      "*",
-    );
-  };
-
-  const saveNote = () => {
-    if (!noteText.trim()) return;
-    const next = [
-      { id: crypto.randomUUID(), time: noteTime, text: noteText.trim() },
-      ...notes,
-    ];
-    setNotes(next);
-    window.localStorage.setItem(
-      `lesson-notes:${topic.id}`,
-      JSON.stringify(next),
-    );
-    setNoteText("");
-  };
-
-  const toggleCompleted = () => {
-    const progress = JSON.parse(
-      window.localStorage.getItem("lesson-progress") ?? "{}",
-    ) as Record<string, boolean>;
-    const next = { ...progress, [topic.id]: !completed };
-    window.localStorage.setItem("lesson-progress", JSON.stringify(next));
-    setCompleted(!completed);
-  };
-
-  const addComment = () => {
-    if (!commentText.trim()) return;
-    const next = [
-      {
-        id: crypto.randomUUID(),
-        text: commentText.trim(),
-        date: new Date().toLocaleDateString("az-AZ"),
-      },
-      ...comments,
-    ];
-    setComments(next);
-    window.localStorage.setItem(
-      `lesson-comments:${topic.id}`,
-      JSON.stringify(next),
-    );
-    setCommentText("");
-  };
+    localStorage.setItem(COMPLETED_LESSONS_KEY, JSON.stringify(completedLessonIds))
+  }, [completedLessonIds])
 
   const runCode = () => {
-    const safeStyles = code.css.replace(/<\/style/gi, "<\\/style");
-    const safeScript = code.javascript.replace(/<\/script/gi, "<\\/script");
-    setPreview(
-      `<!doctype html><html lang="az"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${safeStyles}</style></head><body>${code.html}<script>${safeScript}</script></body></html>`,
-    );
-  };
+    const safeStyles = code.css.replace(/<\/style/gi, '<\\/style')
+    const safeScript = code.javascript.replace(/<\/script/gi, '<\\/script')
+    setPreview(`<!doctype html><html lang="az"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${safeStyles}</style></head><body>${code.html}<script>${safeScript}</script></body></html>`)
+    setRunStatus(t(locale, 'resultUpdated'))
+  }
+
+  const resetCode = () => {
+    const hasEdits = files.some((file) => code[file] !== course.starterCode[file])
+    if (hasEdits && !window.confirm(t(locale, 'resetConfirm'))) return
+    setCode({ ...course.starterCode })
+    setActiveFile('html')
+    setPreview('')
+    setCheckResult(null)
+    setRunStatus(t(locale, 'resetDone'))
+  }
 
   const checkTask = () => {
-    const results = topic.checks.map((check) =>
-      code[check.file as EditorFile]
-        .toLowerCase()
-        .includes(check.contains.toLowerCase()),
-    );
-    setCheckResult({ results, passed: results.every(Boolean) });
-  };
+    const results = topic.checks.map((check) => code[check.file as EditorFile].toLowerCase().includes(check.contains.toLowerCase()))
+    setCheckResult({ results, passed: results.every(Boolean) })
+    if (results.every(Boolean)) {
+      setCompletedLessonIds((current) => current.includes(topic.id) ? current : [...current, topic.id])
+    }
+  }
 
-  const tabs: {
-    id: "lecture" | "editor" | "task";
-    title: string;
-    icon: typeof BookOpen;
-  }[] = [
-    { id: "lecture", title: "Mühazirə", icon: BookOpen },
-    { id: "editor", title: "Kod redaktoru", icon: Code2 },
-    { id: "task", title: "Tapşırıq", icon: CheckCircle2 },
-  ];
+  const courseTopics = course.topics
+  const tabs: { id: 'lecture' | 'editor' | 'task'; title: string; icon: typeof BookOpen }[] = [
+    { id: 'lecture', title: t(locale, 'lecture'), icon: BookOpen },
+    { id: 'editor', title: t(locale, 'editor'), icon: Code2 },
+    { id: 'task', title: t(locale, 'task'), icon: CheckCircle2 },
+  ]
 
   return (
-    <div className="lesson-workspace">
-      <aside
-        className="lesson-sidebar"
-        aria-label={`${t(course.title)} ${t("dərsləri")}`}>
-        <span className="lesson-sidebar-label">{t("Kurs proqramı")}</span>
-        <h2>{t(course.title)}</h2>
-        <nav className="lesson-sidebar-list">
-          {course.topics.map((lesson, index) => (
-            <NavLink key={lesson.id} to={`/ders/${lesson.id}`}>
-              <span>{String(index + 1).padStart(2, "0")}</span>
-              <span>{t(lesson.title)}</span>
+    <div className="lesson-workspace-layout">
+      <aside className="lesson-syllabus" aria-label={`${course.title} dərs proqramı`}>
+        <h2>{course.title} proqramı</h2>
+        <nav>
+          {courseTopics.map((item, index) => (
+            <NavLink to={`/ders/${item.id}`} key={item.id} className={({ isActive }) => `lesson-syllabus-link${isActive ? ' active' : ''}`} aria-current={item.id === topic.id ? 'page' : undefined}>
+              <span className="lesson-order">{String(index + 1).padStart(2, '0')}</span>
+              <span>{item.title}</span>
+              {completedLessonIds.includes(item.id) && <CheckCircle2 size={16} aria-label="Tamamlanıb" />}
             </NavLink>
           ))}
         </nav>
       </aside>
-      <div className="lesson-main">
-        <header className="lesson-heading">
-          <NavLink
-            to="/courses"
-            className="text-sm font-semibold text-blue-500 hover:text-blue-600">
-            ← {t("Dərslərin siyahısı")}
-          </NavLink>
-          <p className="eyebrow mt-4">{t(course.title)}</p>
-          <h1>{t(topic.title)}</h1>
-          {topicLabel && (
-            <p className="mt-2 text-sm font-medium text-slate-500">
-              {t(topicLabel)}
-            </p>
-          )}
-          <nav
-            className="lesson-nav-links"
-            aria-label={t("Dərslər arasında keçid")}>
-            {previousTopic ? (
-              <NavLink to={`/ders/${previousTopic.id}`}>
-                ← {t(previousTopic.title)}
-              </NavLink>
-            ) : (
-              <span />
-            )}
-            <span>
-              {String(courseLessonIndex + 1).padStart(2, "0")} /{" "}
-              {String(course.topics.length).padStart(2, "0")}
-            </span>
-            {followingTopic ? (
-              <NavLink to={`/ders/${followingTopic.id}`}>
-                {t(followingTopic.title)} <ArrowRight size={14} />
-              </NavLink>
-            ) : (
-              <NavLink to="/courses">
-                {t("Bütün dərslər")} <ArrowRight size={14} />
-              </NavLink>
-            )}
-          </nav>
-        </header>
+      <details className="lesson-syllabus-mobile">
+        <summary>{course.title} dərsləri</summary>
+        <nav aria-label={`${course.title} dərs proqramı`}>
+          {courseTopics.map((item, index) => (
+            <NavLink to={`/ders/${item.id}`} key={item.id} aria-current={item.id === topic.id ? 'page' : undefined}>
+              <span className="lesson-order">{String(index + 1).padStart(2, '0')}</span>
+              <span>{item.title}</span>
+              {completedLessonIds.includes(item.id) && <CheckCircle2 size={16} aria-label="Tamamlanıb" />}
+            </NavLink>
+          ))}
+        </nav>
+      </details>
+      <div className="lesson-workspace-content space-y-6">
+      <div>
+        <NavLink to="/courses" className="text-sm font-semibold text-blue-500 hover:text-blue-600">{t(locale, 'lessonList')}</NavLink>
+        <p className="mt-4 text-sm font-semibold uppercase tracking-[0.2em] text-blue-500">{course.title}</p>
+        <h1 className="mt-1 text-3xl font-black sm:text-4xl">{topic.title}</h1>
+      </div>
 
-        <div
-          className={
-            darkMode
-              ? "lesson-panel overflow-hidden rounded-3xl border border-slate-800 bg-slate-900"
-              : "lesson-panel overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-lg"
-          }>
-          <div
-            role="tablist"
-            aria-label={`${t(topic.title)} ${t("dərs bölmələri")}`}
-            className={`lesson-tabs ${
-              darkMode
-                ? "grid grid-cols-3 border-b border-slate-800 bg-slate-950/40"
-                : "grid grid-cols-3 border-b border-slate-200 bg-slate-50"
-            }`}>
-            {tabs.map(({ id: tabId, title, icon: Icon }) => (
-              <button
-                key={tabId}
-                id={`tab-${tabId}`}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tabId}
-                aria-controls={`panel-${tabId}`}
-                onClick={() => setActiveTab(tabId)}
-                className={`flex min-h-14 items-center justify-center gap-2 border-b-2 px-2 py-3 text-center text-xs font-semibold transition sm:text-sm ${activeTab === tabId ? "border-blue-500 text-blue-600 dark:text-blue-400" : "border-transparent text-slate-500 hover:text-blue-500"}`}>
-                <Icon size={17} /> {t(title)}
-              </button>
-            ))}
-          </div>
+      <div className={darkMode ? 'overflow-hidden rounded-3xl border border-slate-800 bg-slate-900' : 'overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-lg'}>
+        <div role="tablist" aria-label={`${topic.title} dərs bölmələri`} className={darkMode ? 'grid grid-cols-3 border-b border-slate-800 bg-slate-950/40' : 'grid grid-cols-3 border-b border-slate-200 bg-slate-50'}>
+          {tabs.map(({ id: tabId, title, icon: Icon }) => (
+            <button
+              key={tabId}
+              id={`tab-${tabId}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tabId}
+              aria-controls={`panel-${tabId}`}
+              onClick={() => setActiveTab(tabId)}
+              className={`flex min-h-14 items-center justify-center gap-2 border-b-2 px-2 py-3 text-center text-xs font-semibold transition sm:text-sm ${activeTab === tabId ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500 hover:text-blue-500'}`}
+            >
+              <Icon size={17} /> {title}
+            </button>
+          ))}
+        </div>
 
-          <div
-            id="panel-lecture"
-            role="tabpanel"
-            aria-labelledby="tab-lecture"
-            hidden={activeTab !== "lecture"}
-            className="space-y-6 p-4 sm:p-6">
-            {detailedLecture ? (
-              <article className="lecture-article space-y-5">
-                <header
-                  className={`lecture-intro ${
-                    darkMode
-                      ? "overflow-hidden rounded-2xl border border-blue-900/60 bg-gradient-to-br from-slate-800 via-slate-800 to-blue-950/60 p-5 sm:p-7"
-                      : "overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-br from-white via-blue-50 to-cyan-50 p-5 shadow-sm sm:p-7"
-                  }`}>
-                  <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
-                    <BookOpen size={17} /> {t("Mühazirə")}
-                  </div>
-                  <h2 className="mt-3 text-2xl font-black sm:text-3xl">
-                    {topic.title}
-                  </h2>
-                  <p
-                    className={
-                      darkMode
-                        ? "mt-4 max-w-4xl text-base leading-7 text-slate-300"
-                        : "mt-4 max-w-4xl text-base leading-7 text-slate-700"
-                    }>
-                    {detailedLecture.introduction}
-                  </p>
-                </header>
-
-                <div className="lecture-sections grid gap-4 lg:grid-cols-2">
-                  {detailedLecture.sections.map((section, index) => (
-                    <section
-                      key={section.title}
-                      className={
-                        darkMode
-                          ? "rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6"
-                          : "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
-                      }>
-                      <div className="flex items-start gap-3">
-                        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-xs font-bold text-white">
-                          {String(index + 1).padStart(2, "0")}
-                        </span>
-                        <h3 className="pt-1 text-base font-bold leading-6 sm:text-lg">
-                          {section.title.replace(/^\d+\.\s*/, "")}
-                        </h3>
-                      </div>
-                      <p
-                        className={
-                          darkMode
-                            ? "mt-4 text-sm leading-7 text-slate-300"
-                            : "mt-4 text-sm leading-7 text-slate-600"
-                        }>
-                        {section.content}
-                      </p>
-                      {section.example && (
-                        <pre className="mt-4 overflow-x-auto rounded-xl border border-slate-700 bg-slate-950 p-4 text-xs leading-6 text-cyan-100 sm:text-sm">
-                          <code>{highlightCode(section.example)}</code>
-                        </pre>
-                      )}
-                    </section>
-                  ))}
-                </div>
-
-                <aside
-                  className={`lecture-takeaway ${
-                    darkMode
-                      ? "rounded-2xl border border-emerald-900/70 bg-emerald-950/30 p-5 text-emerald-100"
-                      : "rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950"
-                  }`}>
-                  <h3 className="flex items-center gap-2 font-bold">
-                    <CheckCircle2 size={18} className="text-emerald-500" />{" "}
-                    {t("Yadda saxla")}
-                  </h3>
-                  <p className="mt-2 text-sm leading-7">
-                    {detailedLecture.takeaway}
-                  </p>
-                </aside>
-              </article>
-            ) : (
-              <article
-                className={
-                  darkMode
-                    ? "rounded-2xl bg-slate-800/70 p-4 sm:p-6"
-                    : "rounded-2xl bg-slate-50 p-4 sm:p-6"
-                }>
-                <h2 className="text-xl font-bold">{topic.title}</h2>
-                <p
-                  className={
-                    darkMode
-                      ? "mt-3 leading-7 text-slate-300"
-                      : "mt-3 leading-7 text-slate-700"
-                  }>
-                  {topic.lecture}
-                </p>
-              </article>
-            )}
-            <section>
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-bold">{t("Video dərs")}</h2>
-                <a
-                  href={topicVideoUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
-                  {t("YouTube-da aç")} <ExternalLink size={15} />
-                </a>
-              </div>
-              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(280px,.55fr)]">
-                <div className="aspect-video overflow-hidden rounded-md bg-black">
+        <div id="panel-lecture" role="tabpanel" aria-labelledby="tab-lecture" hidden={activeTab !== 'lecture'} className="space-y-6 p-4 sm:p-6">
+          <article lang="az" className={darkMode ? 'rounded-2xl bg-slate-800/70 p-4 sm:p-6' : 'rounded-2xl bg-slate-50 p-4 sm:p-6'}>
+            <h2 className="text-xl font-bold">{topic.title}</h2>
+            <p className={darkMode ? 'mt-3 leading-7 text-slate-300' : 'mt-3 leading-7 text-slate-700'}>{topic.lecture}</p>
+          </article>
+          <section>
+            <h2 className="mb-3 text-lg font-bold">{t(locale, 'videoLesson')}</h2>
+            {videoUrl ? (
+              <>
+                <div className="aspect-video overflow-hidden rounded-2xl bg-black">
                   <iframe
-                    ref={videoFrameRef}
-                    src={`${getYoutubeEmbedUrl(topicVideoUrl)}?enablejsapi=1&origin=${window.location.origin}`}
-                    title={`${t(topic.title)} ${t("Video dərs")}`}
+                    src={getYoutubeEmbedUrl(videoUrl)}
+                    title={`${topic.title} video dərsi`}
                     className="h-full w-full"
-                    loading="lazy"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                     referrerPolicy="strict-origin-when-cross-origin"
                     allowFullScreen
                   />
                 </div>
-
-                <aside
-                  className={
-                    darkMode
-                      ? "rounded-md border border-slate-700 p-4"
-                      : "rounded-md border border-slate-200 bg-white p-4"
-                  }>
-                  <div className="flex items-center justify-between gap-3">
-                    <h3 className="font-bold">Vaxta qeyd</h3>
-                    <span className="font-mono text-xs text-[#d95f3c]">
-                      {Math.floor(noteTime / 60)}:
-                      {String(noteTime % 60).padStart(2, "0")}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="7200"
-                    value={noteTime}
-                    onChange={(event) =>
-                      setNoteTime(Number(event.target.value))
-                    }
-                    className="mt-3 w-full accent-[#d95f3c]"
-                    aria-label="Qeyd vaxtı"
-                  />
-                  <label className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-500">
-                    <span>Vaxtı saniyə ilə dəyiş</span>
-                    <input
-                      type="number"
-                      min="0"
-                      max="7200"
-                      value={noteTime}
-                      onChange={(event) =>
-                        setNoteTime(Math.max(0, Number(event.target.value)))
-                      }
-                      className={
-                        darkMode
-                          ? "w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-right text-sm text-slate-100"
-                          : "w-24 rounded border border-slate-300 px-2 py-1 text-right text-sm text-slate-800"
-                      }
-                    />
-                  </label>
-                  <textarea
-                    value={noteText}
-                    onChange={(event) => setNoteText(event.target.value)}
-                    placeholder="Burada yadda saxlamalı olduğun şeyi yaz..."
-                    className={
-                      darkMode
-                        ? "mt-3 min-h-20 w-full resize-y rounded-md border border-slate-700 bg-slate-950 p-3 text-sm outline-none focus:border-[#d95f3c]"
-                        : "mt-3 min-h-20 w-full resize-y rounded-md border border-slate-300 p-3 text-sm outline-none focus:border-[#d95f3c]"
-                    }
-                  />
-                  <button
-                    type="button"
-                    onClick={saveNote}
-                    className="mt-2 min-h-10 w-full rounded-md bg-[#d95f3c] px-3 text-sm font-semibold text-white">
-                    Qeydi əlavə et
-                  </button>
-                  <div className="mt-4 max-h-44 space-y-2 overflow-y-auto">
-                    {notes.map((note) => (
-                      <button
-                        key={note.id}
-                        type="button"
-                        onClick={() => seekVideo(note.time)}
-                        className={
-                          darkMode
-                            ? "block w-full rounded-md border border-slate-700 p-3 text-left text-sm hover:border-[#d95f3c]"
-                            : "block w-full rounded-md border border-slate-200 p-3 text-left text-sm hover:border-[#d95f3c]"
-                        }>
-                        <span className="mr-2 font-mono text-xs text-[#d95f3c]">
-                          {Math.floor(note.time / 60)}:
-                          {String(note.time % 60).padStart(2, "0")}
-                        </span>
-                        {note.text}
-                      </button>
-                    ))}
-                    {notes.length === 0 && (
-                      <p className="text-sm text-slate-500">
-                        Hələ qeyd yoxdur.
-                      </p>
-                    )}
-                  </div>
-                </aside>
-              </div>
-
-              <section
-                className={
-                  darkMode
-                    ? "mt-4 rounded-md border border-slate-700 p-4"
-                    : "mt-4 rounded-md border border-slate-200 bg-white p-4"
-                }>
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <h3 className="font-bold">Transkript</h3>
-                  <input
-                    value={transcriptQuery}
-                    onChange={(event) => setTranscriptQuery(event.target.value)}
-                    placeholder="Transkript içində axtar"
-                    className={
-                      darkMode
-                        ? "h-10 w-full rounded-md border border-slate-700 bg-slate-950 px-3 text-sm sm:w-72"
-                        : "h-10 w-full rounded-md border border-slate-300 px-3 text-sm sm:w-72"
-                    }
-                  />
-                </div>
-                <div className="mt-3 max-h-64 space-y-1 overflow-y-auto">
-                  {transcript
-                    .filter((line) =>
-                      line.text
-                        .toLowerCase()
-                        .includes(transcriptQuery.toLowerCase()),
-                    )
-                    .map((line, index) => (
-                      <button
-                        key={`${line.time}-${index}`}
-                        type="button"
-                        onClick={() => seekVideo(line.time)}
-                        className="flex w-full gap-3 rounded-md px-2 py-2 text-left text-sm leading-6 hover:bg-[#edf1e9] dark:hover:bg-slate-800">
-                        <span className="shrink-0 font-mono text-xs text-[#d95f3c]">
-                          {Math.floor(line.time / 60)}:
-                          {String(line.time % 60).padStart(2, "0")}
-                        </span>
-                        <span>{line.text}</span>
-                      </button>
-                    ))}
-                </div>
-              </section>
-
-              <section
-                className={
-                  darkMode
-                    ? "mt-4 grid gap-4 rounded-md border border-slate-700 p-4 lg:grid-cols-2"
-                    : "mt-4 grid gap-4 rounded-md border border-slate-200 bg-white p-4 lg:grid-cols-2"
-                }>
-                <div>
-                  <h3 className="font-bold">Dərs sonrası kiçik test</h3>
-                  {quiz.map((item) => (
-                    <div key={item.question} className="mt-3">
-                      <p className="text-sm leading-6">{item.question}</p>
-                      <div className="mt-2 space-y-2">
-                        {item.options.map((option, optionIndex) => (
-                          <button
-                            key={option}
-                            type="button"
-                            onClick={() => setQuizAnswer(optionIndex)}
-                            className={`min-h-10 w-full rounded-md border px-3 text-left text-sm ${quizAnswer === optionIndex ? (optionIndex === item.answer ? "border-emerald-500 bg-emerald-50 text-emerald-900" : "border-red-400 bg-red-50 text-red-900") : darkMode ? "border-slate-700" : "border-slate-200"}`}>
-                            {option}
-                          </button>
-                        ))}
-                      </div>
-                      {quizAnswer !== null && (
-                        <p className="mt-2 text-sm font-semibold">
-                          {quizAnswer === item.answer
-                            ? "Düzdür. Yaxşı getdin!"
-                            : "Bunun üzərində yenə fikirlə, cavab başqa seçimdir."}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-3">
-                    <h3 className="font-bold">Suallar və şərhlər</h3>
-                    <button
-                      type="button"
-                      onClick={toggleCompleted}
-                      className={`min-h-10 rounded-md px-3 text-sm font-semibold ${completed ? "bg-emerald-100 text-emerald-800" : "bg-[#d95f3c] text-white"}`}>
-                      {completed ? "Tamamlandı" : "Dərsi tamamla"}
-                    </button>
-                  </div>
-                  <textarea
-                    value={commentText}
-                    onChange={(event) => setCommentText(event.target.value)}
-                    placeholder="Sualını və ya fikrini yaz..."
-                    className={
-                      darkMode
-                        ? "mt-3 min-h-24 w-full rounded-md border border-slate-700 bg-slate-950 p-3 text-sm"
-                        : "mt-3 min-h-24 w-full rounded-md border border-slate-300 p-3 text-sm"
-                    }
-                  />
-                  <button
-                    type="button"
-                    onClick={addComment}
-                    className="mt-2 min-h-10 rounded-md border border-slate-300 px-4 text-sm font-semibold">
-                    Paylaş
-                  </button>
-                  <div className="mt-3 space-y-2">
-                    {comments.map((comment) => (
-                      <article
-                        key={comment.id}
-                        className={
-                          darkMode
-                            ? "rounded-md border border-slate-700 p-3 text-sm"
-                            : "rounded-md border border-slate-200 p-3 text-sm"
-                        }>
-                        <p>{comment.text}</p>
-                        <time className="mt-1 block text-xs text-slate-500">
-                          {comment.date}
-                        </time>
-                      </article>
-                    ))}
-                  </div>
-                </div>
-              </section>
+                <a href={videoUrl} target="_blank" rel="noreferrer" className="text-link video-link">{t(locale, 'youtube')} <ExternalLink size={15} /></a>
+              </>
+            ) : <p className="text-sm text-slate-500">{t(locale, 'videoUnavailable')}</p>}
+          </section>
+          {topic.materialFile && (
+            <section>
+              <h2 className="mb-3 text-lg font-bold">Mühazirə materialı</h2>
+              <LectureViewer key={topic.materialFile} material={{ title: topic.title, fileName: topic.materialFile }} />
             </section>
-            {"materialFile" in topic && topic.materialFile && (
-              <section>
-                <h2 className="mb-3 text-lg font-bold">
-                  {t("Mühazirə materialı")}
-                </h2>
-                <LectureViewer
-                  key={topic.materialFile}
-                  material={{
-                    title: topic.title,
-                    fileName: topic.materialFile,
-                  }}
-                />
-              </section>
-            )}
-          </div>
+          )}
+        </div>
 
-          <div
-            id="panel-editor"
-            role="tabpanel"
-            aria-labelledby="tab-editor"
-            hidden={activeTab !== "editor"}
-            className="space-y-4 p-3 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-bold">{t("VS Code tipli redaktor")}</h2>
-                <p className="text-xs text-slate-500">
-                  {t("HTML, CSS və JavaScript kodunu yazıb nəticəni işə sal.")}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={runCode}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">
-                <Play size={16} /> {t("İşə sal")}
-              </button>
+        <div id="panel-editor" role="tabpanel" aria-labelledby="tab-editor" hidden={activeTab !== 'editor'} className="space-y-4 p-3 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-bold">VS Code tipli redaktor</h2>
+              <p className="text-xs text-slate-500">{t(locale, 'codeDescription')}</p>
             </div>
-            <div className="overflow-hidden rounded-xl border border-slate-700">
-              <div className="flex overflow-x-auto bg-[#252526]">
-                {files.map((file) => (
-                  <button
-                    key={file}
-                    type="button"
-                    onClick={() => setActiveFile(file)}
-                    className={`shrink-0 border-r border-slate-700 px-4 py-2 font-mono text-xs ${activeFile === file ? "border-t-2 border-t-blue-400 bg-[#1e1e1e] text-white" : "text-slate-400 hover:text-white"}`}>
-                    {file === "javascript"
-                      ? "script.js"
-                      : file === "css"
-                        ? "style.css"
-                        : "index.html"}
-                  </button>
-                ))}
-              </div>
+            <p role="status" aria-live="polite" className="text-sm text-slate-500">{runStatus}</p>
+            <button type="button" onClick={runCode} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">
+              <Play size={16} /> {t(locale, 'run')}
+            </button>
+            <button type="button" onClick={resetCode} className="inline-flex items-center gap-2 rounded-xl border border-slate-600 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-700">
+              <RotateCcw size={16} /> {t(locale, 'reset')}
+            </button>
+          </div>
+          <div className="playground-mobile-tabs" role="tablist" aria-label="Kod və nəticə">
+            <button id="lesson-code-tab" type="button" role="tab" aria-selected={activePlaygroundPanel === 'code'} aria-controls="lesson-code-panel" onClick={() => setActivePlaygroundPanel('code')}>{t(locale, 'code')}</button>
+            <button id="lesson-result-tab" type="button" role="tab" aria-selected={activePlaygroundPanel === 'result'} aria-controls="lesson-result-panel" onClick={() => setActivePlaygroundPanel('result')}>{t(locale, 'result')}</button>
+          </div>
+          <div className={`lesson-playground-layout panel-${activePlaygroundPanel}`}>
+          <div id="lesson-code-panel" role="tabpanel" aria-labelledby="lesson-code-tab" className="lesson-code-panel overflow-hidden rounded-xl border border-slate-700">
+            <div className="flex overflow-x-auto bg-[#252526]">
+              {files.map((file) => (
+                <button
+                  key={file}
+                  type="button"
+                  onClick={() => setActiveFile(file)}
+                  className={`shrink-0 border-r border-slate-700 px-4 py-2 font-mono text-xs ${activeFile === file ? 'border-t-2 border-t-blue-400 bg-[#1e1e1e] text-white' : 'text-slate-400 hover:text-white'}`}
+                >
+                  {file === 'javascript' ? 'script.js' : file === 'css' ? 'style.css' : 'index.html'}
+                </button>
+              ))}
+            </div>
+            <div onKeyDownCapture={(event) => {
+              if (event.key === 'Escape' && event.target instanceof HTMLElement) event.target.blur()
+            }}>
               <Editor
                 height="min(52vh, 480px)"
-                language={
-                  activeFile === "javascript" ? "javascript" : activeFile
-                }
+                language={activeFile === 'javascript' ? 'javascript' : activeFile}
                 theme="vs-dark"
                 value={code[activeFile]}
                 onChange={(value) => {
-                  setCode((current) => ({
-                    ...current,
-                    [activeFile]: value ?? "",
-                  }));
-                  setCheckResult(null);
+                  setCode((current) => ({ ...current, [activeFile]: value ?? '' }))
+                  setCheckResult(null)
                 }}
                 options={{
                   automaticLayout: true,
                   minimap: { enabled: false },
                   fontSize: 13,
                   scrollBeyondLastLine: false,
-                  wordWrap: "on",
+                  wordWrap: 'on',
                   padding: { top: 12 },
                 }}
               />
             </div>
-            <section className="overflow-hidden rounded-xl border border-slate-700 bg-white">
-              <h3 className="border-b border-slate-200 bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">
-                {t("Nəticə")}
-              </h3>
-              {preview ? (
-                <iframe
-                  title={`${t(topic.title)} ${t("Nəticə")}`}
-                  sandbox="allow-scripts"
-                  srcDoc={preview}
-                  className="h-72 w-full"
-                />
-              ) : (
-                <p className="p-6 text-sm text-slate-500">
-                  {t("Nəticəni görmək üçün “İşə sal” düyməsinə bas.")}
-                </p>
-              )}
-            </section>
           </div>
-
-          <div
-            id="panel-task"
-            role="tabpanel"
-            aria-labelledby="tab-task"
-            hidden={activeTab !== "task"}
-            className="space-y-5 p-4 sm:p-6">
-            <section
-              className={
-                darkMode
-                  ? "rounded-2xl border border-slate-800 bg-slate-800/70 p-5"
-                  : "rounded-2xl border border-slate-200 bg-slate-50 p-5"
-              }>
-              <p className="text-sm font-semibold uppercase tracking-[0.18em] text-blue-500">
-                {t("Tapşırıq")}
-              </p>
-              <h2 className="mt-2 text-xl font-bold">{topic.title}</h2>
-              <p
-                className={
-                  darkMode
-                    ? "mt-3 leading-7 text-slate-300"
-                    : "mt-3 leading-7 text-slate-700"
-                }>
-                {topic.task}
-              </p>
-            </section>
-            <div className="space-y-3">
-              <h3 className="font-semibold">{t("Yoxlama meyarları")}</h3>
-              {topic.checks.map((check, index) => (
-                <div
-                  key={`${check.file}-${check.contains}`}
-                  className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                  {checkResult ? (
-                    <CheckCircle2
-                      size={18}
-                      className={
-                        checkResult.results[index]
-                          ? "mt-0.5 shrink-0 text-emerald-500"
-                          : "mt-0.5 shrink-0 text-slate-400"
-                      }
-                    />
-                  ) : (
-                    <span className="mt-0.5 h-[18px] w-[18px] shrink-0 rounded-full border border-slate-400" />
-                  )}
-                  <span className="text-sm">{check.label}</span>
-                </div>
-              ))}
-            </div>
-            {checkResult && (
-              <p
-                role="status"
-                className={`rounded-xl p-4 text-sm font-semibold ${checkResult.passed ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>
-                {checkResult.passed
-                  ? t("Əla! Bütün yoxlama meyarları yerinə yetirildi.")
-                  : t(
-                      "Bəzi meyarlar hələ tamamlanmayıb. Kodu düzəldib yenidən yoxla.",
-                    )}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={checkTask}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
-                <CheckCircle2 size={16} /> {t("Tapşırığı yoxla")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("editor")}
-                className={
-                  darkMode
-                    ? "rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold hover:bg-slate-800"
-                    : "rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50"
-                }>
-                {t("Kod redaktoruna keç")}
-              </button>
-            </div>
+          <section id="lesson-result-panel" role="tabpanel" aria-labelledby="lesson-result-tab" className="lesson-result-panel overflow-hidden rounded-xl border border-slate-700 bg-white">
+            <h3 className="border-b border-slate-200 bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">{t(locale, 'result')}</h3>
+            {preview
+              ? <iframe title={`${topic.title} kod nəticəsi`} sandbox="allow-scripts" srcDoc={preview} className="h-72 w-full" />
+              : <p className="p-6 text-sm text-slate-500">{t(locale, 'runHint')}</p>}
+          </section>
           </div>
         </div>
+
+        <div id="panel-task" role="tabpanel" aria-labelledby="tab-task" hidden={activeTab !== 'task'} className="space-y-5 p-4 sm:p-6">
+          <section className={darkMode ? 'rounded-2xl border border-slate-800 bg-slate-800/70 p-5' : 'rounded-2xl border border-slate-200 bg-slate-50 p-5'}>
+            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-blue-500">{t(locale, 'task')}</p>
+            <h2 className="mt-2 text-xl font-bold">{topic.title}</h2>
+            <p className={darkMode ? 'mt-3 leading-7 text-slate-300' : 'mt-3 leading-7 text-slate-700'}>{topic.task}</p>
+          </section>
+          <div className="space-y-3">
+            <h3 className="font-semibold">{t(locale, 'taskCriteria')}</h3>
+            {topic.checks.map((check, index) => (
+              <div key={`${check.file}-${check.contains}`} className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                {checkResult
+                  ? <CheckCircle2 size={18} className={checkResult.results[index] ? 'mt-0.5 shrink-0 text-emerald-500' : 'mt-0.5 shrink-0 text-slate-400'} />
+                  : <span className="mt-0.5 h-[18px] w-[18px] shrink-0 rounded-full border border-slate-400" />}
+                <span className="text-sm">{check.label}</span>
+              </div>
+            ))}
+          </div>
+          {checkResult && (
+            <p role="status" className={`rounded-xl p-4 text-sm font-semibold ${checkResult.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+              {checkResult.passed ? t(locale, 'taskPassed') : t(locale, 'taskIncomplete')}
+            </p>
+          )}
+          {completed && <p className="lesson-completion-status" role="status"><CheckCircle2 size={18} /> {t(locale, 'savedInBrowser')}</p>}
+          <div className="flex flex-wrap gap-3">
+            <button type="button" onClick={checkTask} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
+              <CheckCircle2 size={16} /> {t(locale, 'checkTask')}
+            </button>
+            <button type="button" onClick={() => setActiveTab('editor')} className={darkMode ? 'rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold hover:bg-slate-800' : 'rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50'}>
+              {t(locale, 'editor')}
+            </button>
+          </div>
+        </div>
+        <nav className="lesson-pagination" aria-label="Dərs naviqasiyası">
+          {previousTopic
+            ? <NavLink to={`/ders/${previousTopic.id}`} className="lesson-pagination-link">← {previousTopic.title}</NavLink>
+            : <span aria-hidden="true" />}
+          {nextTopic && <NavLink to={`/ders/${nextTopic.id}`} className="lesson-pagination-link">{nextTopic.title} →</NavLink>}
+        </nav>
+      </div>
       </div>
     </div>
-  );
+  )
 }
 
 function CourseLessonPage({ darkMode }: { darkMode: boolean }) {
-  const t = useTranslator();
-  const { courseId, lessonIndex } = useParams();
-  const { data } = useGetCoursesQuery(undefined);
-  const course = (data ?? courses).find((item: Course) => item.id === courseId);
-  const resources = course
-    ? (courseResources[course.id] ?? { materials: [], tasks: [] })
-    : { materials: [], tasks: [] };
+  const locale = useLocale()
+  const { courseId, lessonIndex } = useParams()
+  const { data, isError: coursesError, refetch } = useGetCoursesQuery(undefined)
+  const descriptionLanguage = data ? 'en' : 'az'
+  const course = (data ?? courses).find((item: Course) => item.id === courseId)
+  const resources = course ? courseResources[course.id] ?? { materials: [], tasks: [] } : { materials: [], tasks: [] }
+  const videos = course ? videoLessonsByCourse[course.id] ?? [] : []
+  const [videoSelection, setVideoSelection] = useState({ courseId: courseId ?? '', index: 0 })
+  const [indexMode, setIndexMode] = useState<'topics' | 'videos'>('topics')
 
-  if (!course) return <Navigate to="/courses" replace />;
+  if (!course) return <Navigate to="/courses" replace />
 
-  const selectedIndex = lessonIndex === undefined ? -1 : Number(lessonIndex);
-  const selectedMaterial =
-    Number.isInteger(selectedIndex) &&
-    selectedIndex >= 0 &&
-    selectedIndex < resources.materials.length
-      ? resources.materials[selectedIndex]
-      : undefined;
+  const syllabusTopics = lessonCatalog.courses.find((item) => item.id === course.id)?.topics ?? []
+  const selectedIndex = lessonIndex === undefined ? -1 : Number(lessonIndex)
+  const invalidLessonIndex = lessonIndex !== undefined
+    && (!/^\d+$/.test(lessonIndex) || !Number.isSafeInteger(selectedIndex) || selectedIndex >= resources.materials.length)
+  if (invalidLessonIndex) return <Navigate to={`/courses/${course.id}`} replace />
+  const selectedMaterial = Number.isInteger(selectedIndex) && selectedIndex >= 0 && selectedIndex < resources.materials.length
+    ? resources.materials[selectedIndex]
+    : undefined
+  const selectedVideoIndex = videoSelection.courseId === courseId ? videoSelection.index : 0
+  const selectedVideo = videos[selectedVideoIndex] ?? videos[0]
+  const selectedVideoMatchesTopic = (topicId: string) => selectedVideo?.topicId === topicId || selectedVideo?.topicIds?.includes(topicId)
+  const courseHeading = locale === 'ru'
+    ? `${t(locale, 'coursePrefix')} ${course.title}`
+    : `${course.title} ${t(locale, 'courseSuffix')}`
 
   return (
-    <div className="course-page space-y-8">
-      <div className="flex flex-wrap items-center gap-4">
+    <div className="space-y-8 course-detail-page">
+      {coursesError && <DataNotice message={t(locale, 'usingLocalCourses')} onRetry={refetch} />}
+      <div className="course-detail-heading flex flex-wrap items-center gap-4">
         <div>
-          <NavLink
-            to="/courses"
-            className="text-sm font-semibold text-blue-500 hover:text-blue-600">
-            ← {t("Bütün dərslər")}
-          </NavLink>
-          <h1 className="mt-3 text-3xl font-black">
-            {t(course.title)} {t("dərsi")}
-          </h1>
-          <p
-            className={
-              darkMode ? "mt-2 text-slate-300" : "mt-2 text-slate-600"
-            }>
-            {t(course.description)}
-          </p>
+          <NavLink to="/courses" className="text-sm font-semibold text-blue-500 hover:text-blue-600">{t(locale, 'backCourses')}</NavLink>
+          <h1 className="mt-3 text-3xl font-black">{courseHeading}</h1>
+          <p lang={descriptionLanguage} className={darkMode ? 'mt-2 text-slate-300' : 'mt-2 text-slate-600'}>{course.description}</p>
         </div>
       </div>
 
-      <section
-        className={`course-video ${darkMode ? "rounded-3xl border border-slate-800 bg-slate-900 p-4 sm:p-6" : "rounded-3xl border border-slate-200 bg-white p-4 shadow-lg sm:p-6"}`}>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold">{t("Video dərs")}</h2>
-          <a
-            href={course.videoUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
-            {t("YouTube-da aç")} <ExternalLink size={15} />
-          </a>
+      <section className={`course-video-layout${darkMode ? ' course-video-dark' : ''}`}>
+        <div className="course-video-player">
+          <div className="section-heading">
+            <h2>{selectedVideo?.title ?? `${course.title} video dərsi`}</h2>
+            {selectedVideo && <a href={selectedVideo.url} target="_blank" rel="noreferrer" className="text-link">{t(locale, 'youtube')} <ExternalLink size={15} /></a>}
+          </div>
+          <div className="aspect-video overflow-hidden rounded-2xl bg-black">
+            <iframe
+              src={getYoutubeEmbedUrl(selectedVideo?.url ?? course.videoUrl)}
+              title={`${selectedVideo?.title ?? course.title} video dərsi`}
+              className="h-full w-full"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerPolicy="strict-origin-when-cross-origin"
+              allowFullScreen
+            />
+          </div>
         </div>
-        <div className="aspect-video overflow-hidden rounded-2xl bg-black">
-          <iframe
-            src={getYoutubeEmbedUrl(course.videoUrl)}
-            title={`${t(course.title)} ${t("Video dərs")}`}
-            className="h-full w-full"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            referrerPolicy="strict-origin-when-cross-origin"
-            allowFullScreen
-          />
-        </div>
+        <aside className="course-video-index" aria-label={`${course.title} dərs proqramı`}>
+          <h2>{t(locale, 'courseProgram')}</h2>
+          <div className="course-index-tabs" role="group" aria-label={t(locale, 'program')}>
+            <button type="button" onClick={() => setIndexMode('topics')} aria-pressed={indexMode === 'topics'}>{t(locale, 'topics')}</button>
+            <button type="button" onClick={() => setIndexMode('videos')} aria-pressed={indexMode === 'videos'}>{t(locale, 'videos')}</button>
+          </div>
+          <div className="video-lesson-list">
+            {indexMode === 'topics' ? syllabusTopics.map((topic, index) => (
+              <NavLink
+                to={`/ders/${topic.id}`}
+                key={topic.id}
+                className={selectedVideoMatchesTopic(topic.id) ? 'video-lesson active' : 'video-lesson'}
+                aria-current={selectedVideoMatchesTopic(topic.id) ? 'location' : undefined}
+              >
+                <span className="lesson-order">{String(index + 1).padStart(2, '0')}</span>
+                <span>{topic.title}</span>
+              </NavLink>
+            )) : videos.map((video, index) => (
+              <button
+                type="button"
+                key={`${video.url}-${index}`}
+                className={selectedVideoIndex === index ? 'video-lesson active' : 'video-lesson'}
+                onClick={() => setVideoSelection({ courseId: course.id, index })}
+                aria-pressed={selectedVideoIndex === index}
+              >
+                <span className="lesson-order">{String(index + 1).padStart(2, '0')}</span>
+                <span>{video.title}</span>
+              </button>
+            ))}
+          </div>
+        </aside>
       </section>
 
-      <section
-        className={`course-materials ${darkMode ? "rounded-3xl border border-slate-800 bg-slate-900 p-6" : "rounded-3xl border border-slate-200 bg-white p-6 shadow-lg"}`}>
+      <section className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-6' : 'rounded-3xl border border-slate-200 bg-white p-6 shadow-lg'}>
         <div className="flex items-center gap-3">
           <BookOpen className="text-blue-500" size={24} />
           <div>
-            <h2 className="text-xl font-bold">{t("Dərslər və mühazirələr")}</h2>
-            <p className="text-sm text-slate-500">
-              {t("İstədiyiniz dərsi seçin — ardıcıllıq məcburi deyil.")}
-            </p>
+            <h2 className="text-xl font-bold">{t(locale, 'lessonsAndLectures')}</h2>
+            <p className="text-sm text-slate-500">{t(locale, 'freeOrder')}</p>
           </div>
         </div>
         {resources.materials.length ? (
@@ -1855,179 +924,134 @@ function CourseLessonPage({ darkMode }: { darkMode: boolean }) {
               {resources.materials.map((material, index) => (
                 <NavLink
                   key={material.fileName}
-                  aria-pressed={
-                    selectedMaterial?.fileName === material.fileName
-                  }
+                  aria-pressed={selectedMaterial?.fileName === material.fileName}
                   to={`/courses/${course.id}/lessons/${index}`}
-                  className={`${darkMode ? "border-slate-700 bg-slate-800 hover:border-blue-500" : "border-slate-200 bg-slate-50 hover:border-blue-400"} flex items-center justify-between gap-3 rounded-2xl border p-4 text-left ${selectedMaterial?.fileName === material.fileName ? "ring-2 ring-blue-500" : ""}`}>
-                  <span className="font-semibold">{t(material.title)}</span>
+                  className={`${darkMode ? 'border-slate-700 bg-slate-800 hover:border-blue-500' : 'border-slate-200 bg-slate-50 hover:border-blue-400'} flex items-center justify-between gap-3 rounded-2xl border p-4 text-left ${selectedMaterial?.fileName === material.fileName ? 'ring-2 ring-blue-500' : ''}`}
+                >
+                  <span className="font-semibold">{material.title}</span>
                   <BookOpen size={18} className="shrink-0 text-blue-500" />
                 </NavLink>
               ))}
             </div>
             {selectedMaterial && (
-              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                <div className="border-b border-slate-200 bg-slate-50 px-4 py-3 font-semibold text-slate-800">
-                  {t(selectedMaterial.title)}
+              <>
+                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                  <div className="border-b border-slate-200 bg-slate-50 px-4 py-3 font-semibold text-slate-800">
+                    {selectedMaterial.title}
+                  </div>
+                  <LectureViewer key={selectedMaterial.fileName} material={selectedMaterial} />
                 </div>
-                <LectureViewer
-                  key={selectedMaterial.fileName}
-                  material={selectedMaterial}
-                />
-              </div>
+                <nav className="lesson-pagination" aria-label="Mühazirə naviqasiyası">
+                  {selectedIndex > 0
+                    ? <NavLink to={`/courses/${course.id}/lessons/${selectedIndex - 1}`} className="lesson-pagination-link">← Əvvəlki mühazirə</NavLink>
+                    : <span aria-hidden="true" />}
+                  {selectedIndex < resources.materials.length - 1 && <NavLink to={`/courses/${course.id}/lessons/${selectedIndex + 1}`} className="lesson-pagination-link">Növbəti mühazirə →</NavLink>}
+                </nav>
+              </>
             )}
             {!selectedMaterial && (
-              <p
-                className={
-                  darkMode
-                    ? "rounded-xl bg-slate-800 p-4 text-sm text-slate-300"
-                    : "rounded-xl bg-slate-50 p-4 text-sm text-slate-600"
-                }>
-                {t("Açmaq istədiyiniz dərsi yuxarıdakı siyahıdan seçin.")}
+              <p className={darkMode ? 'rounded-xl bg-slate-800 p-4 text-sm text-slate-300' : 'rounded-xl bg-slate-50 p-4 text-sm text-slate-600'}>
+                {t(locale, 'selectLesson')}
               </p>
             )}
           </div>
         ) : (
-          <p className="mt-4 text-sm text-slate-500">
-            {t("Bu kurs üçün mühazirə faylı hələ əlavə edilməyib.")}
-          </p>
+          <p className="mt-4 text-sm text-slate-500">Bu kurs üçün mühazirə faylı hələ əlavə edilməyib.</p>
         )}
       </section>
 
-      <section className="course-editor" id="code-editor">
+      <section id="code-editor" className="overflow-hidden rounded-3xl border border-slate-700 bg-[#1e1e1e] text-slate-100 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 bg-[#252526] px-5 py-4">
           <div className="flex items-center gap-3">
             <Code2 size={21} className="text-blue-400" />
             <div>
-              <h2 className="font-bold">{t("Brauzerdə kod yaz")}</h2>
-              <p className="text-xs text-slate-400">
-                {t("VS Code-a bənzər sadə HTML, CSS və JavaScript sahəsi")}
-              </p>
+              <h2 className="font-bold">{t(locale, 'editor')}</h2>
+              <p className="text-xs text-slate-400">{t(locale, 'codeDescription')}</p>
             </div>
           </div>
         </div>
         <CodeEditor />
       </section>
 
-      <section className="course-tasks space-y-4">
+      <section className="space-y-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-blue-500">
-            {t("Praktika")}
-          </p>
-          <h2 className="mt-1 text-2xl font-black">{t("Tapşırıqlar")}</h2>
+          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-blue-500">{t(locale, 'practice')}</p>
+          <h2 className="mt-1 text-2xl font-black">{t(locale, 'tasks')}</h2>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
           {resources.tasks.map((task, index) => (
-            <article
-              key={task}
-              className={
-                darkMode
-                  ? "rounded-3xl border border-slate-800 bg-slate-900 p-5"
-                  : "rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"
-              }>
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
-                {index + 1}
-              </span>
+            <article key={task} className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-5' : 'rounded-3xl border border-slate-200 bg-white p-5 shadow-sm'}>
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">{index + 1}</span>
               <p className="mt-3 leading-7">{task}</p>
-              <a
-                href="#code-editor"
-                className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
-                <Code2 size={16} /> {t("Kod sahəsində həll et")}
+              <a href="#code-editor" className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-blue-500 hover:text-blue-600">
+                <Code2 size={16} /> {t(locale, 'solveInEditor')}
               </a>
             </article>
           ))}
         </div>
       </section>
     </div>
-  );
+  )
 }
 
-function LectureViewer({
-  material,
-}: {
-  material: { title: string; fileName: string };
-}) {
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const isPdf = material.fileName.toLowerCase().endsWith(".pdf");
+function LectureViewer({ material }: { material: { title: string; fileName: string } }) {
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const isPdf = material.fileName.toLowerCase().endsWith('.pdf')
 
   useEffect(() => {
-    if (isPdf) return;
+    if (isPdf) return
 
-    let active = true;
+    let active = true
     const loadLecture = async () => {
       try {
-        const response = await fetch(
-          encodeURI(`/lectures/${material.fileName}`),
-        );
-        if (!response.ok)
-          throw new Error(`Mühazirə yüklənmədi (HTTP ${response.status}).`);
+        const response = await fetch(encodeURI(`/lectures/${material.fileName}`))
+        if (!response.ok) throw new Error(`Mühazirə yüklənmədi (HTTP ${response.status}).`)
 
-        const html = await response.text();
-        const parsed = new DOMParser().parseFromString(html, "text/html");
-        const host = contentRef.current;
-        if (!host) throw new Error("Mühazirə göstərilə bilmədi.");
+        const html = await response.text()
+        const parsed = new DOMParser().parseFromString(html, 'text/html')
+        const host = contentRef.current
+        if (!host) throw new Error('Mühazirə göstərilə bilmədi.')
 
-        const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-        shadow.replaceChildren();
+        const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+        shadow.replaceChildren()
 
-        const baseUrl = new URL(
-          `/lectures/${material.fileName}`,
-          window.location.origin,
-        );
-        const styles = [...parsed.head.querySelectorAll("style")].map(
-          (source) => {
-            const style = document.createElement("style");
-            style.textContent = (source.textContent ?? "")
-              .replace(/:root/g, ":host")
-              .replace(/(^|[,{]\s*)(html|body)(?=[\s.#:[>+~,{])/gm, "$1:host");
-            return style;
-          },
-        );
+        const baseUrl = new URL(`/lectures/${material.fileName}`, window.location.origin)
+        const styles = [...parsed.head.querySelectorAll('style')].map((source) => {
+          const style = document.createElement('style')
+          style.textContent = (source.textContent ?? '')
+            .replace(/:root/g, ':host')
+            .replace(/(^|[,{]\s*)(html|body)(?=[\s.#:[>+~,{])/gm, '$1:host')
+          return style
+        })
 
-        const content = document.createElement("article");
-        content.innerHTML = parsed.body.innerHTML;
-        content
-          .querySelectorAll("script, iframe, object, embed, form")
-          .forEach((element) => element.remove());
-        content.querySelectorAll("*").forEach((element) => {
+        const content = document.createElement('article')
+        content.innerHTML = parsed.body.innerHTML
+        content.querySelectorAll('script, iframe, object, embed, form').forEach((element) => element.remove())
+        content.querySelectorAll('*').forEach((element) => {
           for (const attribute of [...element.attributes]) {
-            if (attribute.name.toLowerCase().startsWith("on"))
-              element.removeAttribute(attribute.name);
-            if (["src", "poster"].includes(attribute.name) && attribute.value) {
-              element.setAttribute(
-                attribute.name,
-                new URL(attribute.value, baseUrl).href,
-              );
+            if (attribute.name.toLowerCase().startsWith('on')) element.removeAttribute(attribute.name)
+            if (['src', 'poster'].includes(attribute.name) && attribute.value) {
+              element.setAttribute(attribute.name, new URL(attribute.value, baseUrl).href)
             }
-            if (
-              attribute.name === "href" &&
-              /^\s*javascript:/i.test(attribute.value)
-            )
-              element.removeAttribute("href");
+            if (attribute.name === 'href' && /^\s*javascript:/i.test(attribute.value)) element.removeAttribute('href')
           }
-        });
+        })
 
-        shadow.append(...styles, content);
-        if (active) setLoading(false);
+        shadow.append(...styles, content)
+        if (active) setLoading(false)
       } catch (cause) {
         if (active) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Mühazirə yüklənərkən xəta baş verdi.",
-          );
-          setLoading(false);
+          setError(cause instanceof Error ? cause.message : 'Mühazirə yüklənərkən xəta baş verdi.')
+          setLoading(false)
         }
       }
-    };
+    }
 
-    void loadLecture();
-    return () => {
-      active = false;
-    };
-  }, [isPdf, material.fileName]);
+    void loadLecture()
+    return () => { active = false }
+  }, [isPdf, material.fileName])
 
   if (isPdf) {
     return (
@@ -2036,582 +1060,443 @@ function LectureViewer({
         title={material.title}
         className="h-[70vh] min-h-[480px] w-full bg-white"
       />
-    );
+    )
   }
 
   return (
     <div className="min-h-32">
       {loading && <p className="p-6 text-slate-600">Mühazirə yüklənir...</p>}
-      {error && (
-        <p role="alert" className="p-6 text-red-600">
-          {error}
-        </p>
-      )}
-      <div ref={contentRef} className={loading || error ? "hidden" : "block"} />
+      {error && <p role="alert" className="p-6 text-red-600">{error}</p>}
+      <div ref={contentRef} className={loading || error ? 'hidden' : 'block'} />
     </div>
-  );
+  )
 }
 
 function CodeEditor() {
-  const t = useTranslator();
+  const locale = useLocale()
   const sample = {
-    "index.html":
-      '<h1>Salam, İsmet Academy!</h1>\n<p>İlk səhifəni redaktə et.</p>\n<button id="hello">Kliklə</button>\n<p id="result"></p>',
-    "style.css":
-      "body {\n  font-family: Arial, sans-serif;\n  padding: 24px;\n  color: #1e293b;\n}\n\nbutton {\n  padding: 8px 14px;\n  cursor: pointer;\n}",
-    "script.js":
-      "document.querySelector('#hello').addEventListener('click', () => {\n  document.querySelector('#result').textContent = 'Əla! Kod işləyir.'\n})",
-  };
-  const [activeFile, setActiveFile] =
-    useState<keyof typeof sample>("index.html");
-  const [code, setCode] = useState(sample);
-  const [preview, setPreview] = useState("");
+    'index.html': '<h1>Salam, dünya!</h1>\n<p>İlk səhifəni redaktə et.</p>\n<button id="hello">Kliklə</button>\n<p id="result"></p>',
+    'style.css': 'body {\n  font-family: Arial, sans-serif;\n  padding: 24px;\n  color: #1e293b;\n}\n\nbutton {\n  padding: 8px 14px;\n  cursor: pointer;\n}',
+    'script.js': "document.querySelector('#hello').addEventListener('click', () => {\n  document.querySelector('#result').textContent = 'Əla! Kod işləyir.'\n})",
+  }
+  const [activeFile, setActiveFile] = useState<keyof typeof sample>('index.html')
+  const [activePlaygroundPanel, setActivePlaygroundPanel] = useState<'code' | 'result'>('code')
+  const [code, setCode] = useState(sample)
+  const [preview, setPreview] = useState('')
+  const [runStatus, setRunStatus] = useState('')
 
   const runCode = () => {
-    const safeScript = code["script.js"].replace(/<\/script/gi, "<\\/script");
-    setPreview(
-      `<!doctype html><html><head><meta charset="utf-8"><style>${code["style.css"]}</style></head><body>${code["index.html"]}<script>${safeScript}</script></body></html>`,
-    );
-  };
+    const safeScript = code['script.js'].replace(/<\/script/gi, '<\\/script')
+    setPreview(`<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><style>${code['style.css']}</style></head><body>${code['index.html']}<script>${safeScript}</script></body></html>`)
+    setRunStatus(t(locale, 'resultUpdated'))
+  }
+
+  const resetCode = () => {
+    const hasEdits = Object.keys(sample).some((file) => code[file as keyof typeof sample] !== sample[file as keyof typeof sample])
+    if (hasEdits && !window.confirm(t(locale, 'resetConfirm'))) return
+    setCode(sample)
+    setPreview('')
+    setRunStatus(t(locale, 'resetDone'))
+  }
 
   return (
     <div className="flex flex-wrap items-center gap-2 p-4">
       <div className="flex w-full flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-400">
-          {t("Kodun nəticəsi ayrıca təhlükəsiz pəncərədə göstərilir.")}
-        </p>
+        <p className="text-sm text-slate-400">{t(locale, 'codeSeparate')}</p>
         <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={runCode}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
-            <Play size={15} /> {t("İşə sal")}
+          <button type="button" onClick={runCode} className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+            <Play size={15} /> {t(locale, 'run')}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setCode(sample);
-              setPreview("");
-            }}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700">
-            <RotateCcw size={15} /> {t("Sıfırla")}
+          <button type="button" onClick={resetCode} className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700">
+            <RotateCcw size={15} /> {t(locale, 'reset')}
           </button>
         </div>
       </div>
-      <div className="grid w-full gap-4 lg:grid-cols-2">
-        <div className="overflow-hidden rounded-xl border border-slate-700">
+      <p className="w-full text-sm text-slate-400" role="status" aria-live="polite">{runStatus}</p>
+      <div className="playground-mobile-tabs" role="tablist" aria-label="Kod və nəticə">
+        <button id="course-code-tab" type="button" role="tab" aria-selected={activePlaygroundPanel === 'code'} aria-controls="course-code-panel" onClick={() => setActivePlaygroundPanel('code')}>{t(locale, 'code')}</button>
+        <button id="course-result-tab" type="button" role="tab" aria-selected={activePlaygroundPanel === 'result'} aria-controls="course-result-panel" onClick={() => setActivePlaygroundPanel('result')}>{t(locale, 'result')}</button>
+      </div>
+      <div className={`course-playground-layout panel-${activePlaygroundPanel}`}>
+        <div id="course-code-panel" role="tabpanel" aria-labelledby="course-code-tab" className="course-code-panel overflow-hidden rounded-xl border border-slate-700">
           <div className="flex overflow-x-auto bg-[#252526]">
             {(Object.keys(sample) as (keyof typeof sample)[]).map((file) => (
-              <button
-                key={file}
-                type="button"
-                onClick={() => setActiveFile(file)}
-                className={`shrink-0 border-r border-slate-700 px-4 py-2 text-sm ${activeFile === file ? "border-t-2 border-t-blue-400 bg-[#1e1e1e] text-white" : "text-slate-400 hover:text-white"}`}>
+              <button key={file} type="button" onClick={() => setActiveFile(file)} className={`shrink-0 border-r border-slate-700 px-4 py-2 text-sm ${activeFile === file ? 'border-t-2 border-t-blue-400 bg-[#1e1e1e] text-white' : 'text-slate-400 hover:text-white'}`}>
                 {file}
               </button>
             ))}
           </div>
-          <label className="sr-only" htmlFor="code-input">
-            {activeFile} kodu
-          </label>
+          <label className="sr-only" htmlFor="code-input">{activeFile} kodu</label>
           <textarea
             id="code-input"
             spellCheck={false}
             value={code[activeFile]}
-            onChange={(event) =>
-              setCode({ ...code, [activeFile]: event.target.value })
-            }
+            onChange={(event) => setCode({ ...code, [activeFile]: event.target.value })}
             className="min-h-72 w-full resize-y bg-[#1e1e1e] p-4 font-mono text-sm leading-6 text-slate-100 outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500"
           />
         </div>
-        <div className="overflow-hidden rounded-xl border border-slate-700 bg-white">
-          <div className="border-b border-slate-200 bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">
-            {t("Nəticə")}
-          </div>
+        <div id="course-result-panel" role="tabpanel" aria-labelledby="course-result-tab" className="course-result-panel overflow-hidden rounded-xl border border-slate-700 bg-white">
+          <div className="border-b border-slate-200 bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">{t(locale, 'result')}</div>
           {preview ? (
-            <iframe
-              title={t("Kodun nəticəsi")}
-              sandbox="allow-scripts"
-              srcDoc={preview}
-              className="h-72 w-full bg-white"
-            />
+            <iframe title={t(locale, 'result')} sandbox="allow-scripts" srcDoc={preview} className="h-72 w-full bg-white" />
           ) : (
-            <div className="flex h-72 items-center justify-center px-6 text-center text-sm text-slate-500">
-              {t("Nəticəni görmək üçün kodu yaz və “İşə sal” düyməsinə bas.")}
+            <div className="flex h-72 items-center justify-center px-6 text-center text-sm text-slate-500">{t(locale, 'runHint')}</div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AiAssistantPage({ darkMode }: { darkMode: boolean }) {
+  const locale = useLocale()
+  const [askAi, { isLoading }] = useAskAiMutation()
+  const [messages, setMessages] = useState<AiMessage[]>([])
+  const [question, setQuestion] = useState('')
+  const [selectedImage, setSelectedImage] = useState<{ file: File; previewUrl: string } | null>(null)
+  const [errorMessage, setErrorMessage] = useState('')
+  const questionInput = useRef<HTMLTextAreaElement>(null)
+  const imagePreviewUrls = useRef<string[]>([])
+  const suggestions = [
+    t(locale, 'aiSuggestionCourses'),
+    t(locale, 'aiSuggestionJavaScript'),
+    t(locale, 'aiSuggestionReact'),
+  ]
+
+  useEffect(() => () => {
+    imagePreviewUrls.current.forEach((previewUrl) => URL.revokeObjectURL(previewUrl))
+  }, [])
+
+  const discardSelectedImage = () => {
+    if (selectedImage) {
+      URL.revokeObjectURL(selectedImage.previewUrl)
+      imagePreviewUrls.current = imagePreviewUrls.current.filter((previewUrl) => previewUrl !== selectedImage.previewUrl)
+    }
+    setSelectedImage(null)
+  }
+
+  const selectImage = (file: File | undefined) => {
+    if (!file) return
+    if (!AI_IMAGE_MIME_TYPES.includes(file.type)) {
+      discardSelectedImage()
+      setErrorMessage(t(locale, 'aiImageUnsupported'))
+      return
+    }
+    if (file.size > AI_MAX_IMAGE_BYTES) {
+      discardSelectedImage()
+      setErrorMessage(t(locale, 'aiImageTooLarge'))
+      return
+    }
+
+    discardSelectedImage()
+    const previewUrl = URL.createObjectURL(file)
+    imagePreviewUrls.current.push(previewUrl)
+    setSelectedImage({ file, previewUrl })
+    setErrorMessage('')
+  }
+
+  const submitQuestion = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const text = question.trim() || (selectedImage ? t(locale, 'aiImageOnlyPrompt') : '')
+    if (!text || isLoading) return
+
+    setErrorMessage('')
+    const imageSelection = selectedImage
+    let image: { mimeType: string; data: string } | undefined
+    if (imageSelection) {
+      try {
+        image = {
+          mimeType: imageSelection.file.type,
+          data: await readFileAsBase64(imageSelection.file),
+        }
+      } catch (error) {
+        console.error('AI image could not be read.', error)
+        setErrorMessage(t(locale, 'aiImageReadFailed'))
+        return
+      }
+    }
+
+    try {
+      const history = messages.slice(-12).map(({ role, text: messageText }) => ({ role, text: messageText }))
+      const { answer } = await askAi({ question: text, history, ...(image ? { image } : {}) }).unwrap()
+      setMessages((current) => [
+        ...current,
+        { role: 'user', text, ...(imageSelection ? { imagePreviewUrl: imageSelection.previewUrl } : {}) },
+        { role: 'assistant', text: answer },
+      ])
+      setQuestion('')
+      setSelectedImage(null)
+    } catch (error) {
+      setErrorMessage(getAiErrorMessage(error, locale))
+      questionInput.current?.focus()
+    }
+  }
+
+  return (
+    <section className="mx-auto max-w-4xl">
+      <div className="ai-assistant-card overflow-hidden rounded-2xl border">
+        <header className="border-b border-slate-200 p-6 dark:border-slate-800 sm:p-8">
+          <div className="flex items-center gap-4">
+            <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-blue-600 text-white"><Sparkles size={24} /></span>
+            <div>
+              <p className="eyebrow">{t(locale, 'aiEyebrow')}</p>
+              <h1 className="text-2xl font-black sm:text-3xl">{t(locale, 'aiTitle')}</h1>
             </div>
-          )}
+          </div>
+          <p className={darkMode ? 'mt-4 text-slate-300' : 'mt-4 text-slate-600'}>{t(locale, 'aiDescription')}</p>
+        </header>
+
+        <div className="ai-chat-scroll-area max-h-[55vh] min-h-72 space-y-4 overflow-y-auto p-5 sm:p-8" aria-live="polite">
+          {messages.length === 0 ? (
+            <div className="flex min-h-56 flex-col items-center justify-center text-center">
+              <Bot size={34} className="text-blue-500" aria-hidden="true" />
+              <h2 className="mt-4 text-xl font-bold">{t(locale, 'aiWelcome')}</h2>
+              <p className="mt-2 max-w-lg text-sm text-slate-500">{t(locale, 'aiWelcomeText')}</p>
+              <div className="mt-6 flex w-full flex-wrap justify-center gap-2">
+                {suggestions.map((suggestion) => (
+                  <button
+                    className={darkMode ? 'rounded-full border border-slate-700 px-4 py-2 text-sm text-slate-200 hover:border-blue-500' : 'rounded-full border border-slate-200 px-4 py-2 text-sm text-slate-700 hover:border-blue-500'}
+                    key={suggestion}
+                    onClick={() => {
+                      setQuestion(suggestion)
+                      questionInput.current?.focus()
+                    }}
+                    type="button"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : messages.map((message, index) => (
+            <div className={`flex gap-3 ${message.role === 'user' ? 'justify-end' : 'justify-start'}`} key={`${message.role}-${index}`}>
+              {message.role === 'assistant' && <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white"><Bot size={18} /></span>}
+              <div className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 ${message.role === 'user' ? 'bg-blue-600 text-white' : `ai-assistant-message ${darkMode ? 'text-slate-100' : 'text-slate-800'}`}`}>
+                {message.imagePreviewUrl && <img src={message.imagePreviewUrl} alt={t(locale, 'aiAttachedImage')} className="mb-2 max-h-56 max-w-full rounded-lg object-contain" />}
+                <p className="whitespace-pre-wrap">{message.text}</p>
+              </div>
+            </div>
+          ))}
+          {isLoading && <p className="text-sm text-slate-500" role="status">{t(locale, 'aiThinking')}</p>}
+        </div>
+
+        <div className="border-t border-slate-200 p-5 dark:border-slate-800 sm:p-6">
+          {errorMessage && <p className="mb-3 text-sm text-red-600" role="alert">{errorMessage}</p>}
+          <form onSubmit={submitQuestion}>
+            {selectedImage && (
+              <div className="mb-3 flex items-center gap-3 rounded-xl border border-slate-200 p-2 dark:border-slate-700">
+                <img src={selectedImage.previewUrl} alt={t(locale, 'aiAttachedImage')} className="size-14 rounded-lg object-cover" />
+                <span className="min-w-0 flex-1 truncate text-sm">{selectedImage.file.name}</span>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={t(locale, 'aiRemoveImage')}
+                  onClick={() => {
+                    discardSelectedImage()
+                    setErrorMessage('')
+                  }}
+                  disabled={isLoading}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            )}
+            <label className="sr-only" htmlFor="ai-question">{t(locale, 'aiQuestionLabel')}</label>
+            <textarea
+              className={darkMode ? 'w-full resize-y rounded-xl border border-slate-700 bg-slate-950 p-4 text-slate-100 outline-none focus:border-blue-500' : 'w-full resize-y rounded-xl border border-slate-200 bg-white p-4 text-slate-900 outline-none focus:border-blue-500'}
+              id="ai-question"
+              disabled={isLoading}
+              maxLength={2000}
+              onChange={(event) => setQuestion(event.currentTarget.value)}
+              placeholder={t(locale, 'aiQuestionPlaceholder')}
+              ref={questionInput}
+              rows={3}
+              value={question}
+            />
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="button button-secondary inline-flex cursor-pointer items-center gap-2">
+                  <ImagePlus size={16} /> {t(locale, 'aiAttachImage')}
+                  <input
+                    className="sr-only"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={isLoading}
+                    onChange={(event) => {
+                      selectImage(event.currentTarget.files?.[0])
+                      event.currentTarget.value = ''
+                    }}
+                  />
+                </label>
+                <span className="text-xs text-slate-500">{t(locale, 'aiInputHint')}</span>
+              </div>
+              <button className="button button-primary inline-flex items-center gap-2" disabled={isLoading || (!question.trim() && !selectedImage)} type="submit">
+                {isLoading ? t(locale, 'aiThinking') : t(locale, 'aiSend')} <Send size={16} />
+              </button>
+            </div>
+          </form>
         </div>
       </div>
-    </div>
-  );
-}
-
-function AboutPage({ darkMode }: { darkMode: boolean }) {
-  const t = useTranslator();
-  return (
-    <div className="about-page space-y-8">
-      <div className="border-l-4 border-[#d95f3c] bg-white p-6 text-[#18324a] sm:p-8">
-        <h1 className="text-3xl font-black">Mən kiməm?</h1>
-        <p className="mt-4 max-w-3xl leading-7 text-slate-700">
-          Mən İsmət Cahangirov, Yevlaxdanam. Bu saytı öz öyrəndiklərimi bir
-          yerdə toplamaq və sənə sadə izah etmək üçün düzəltdim.
-        </p>
-      </div>
-
-      <div className="grid gap-6 md:grid-cols-3">
-        {[
-          [
-            "React + TypeScript",
-            "Modern frontend arxitekturası və tipli komponentlər",
-          ],
-          ["Redux Toolkit + RTK Query", "State management və API əlaqəsi"],
-          [
-            "Express.js Back-end",
-            "Login, register, admin rolu və API endpointləri",
-          ],
-        ].map(([title, description]) => (
-          <div
-            key={title}
-            className={
-              darkMode
-                ? "rounded-3xl border border-slate-800 bg-slate-900 p-6"
-                : "rounded-3xl border border-slate-200 bg-white p-6 shadow-lg"
-            }>
-            <ShieldCheck className="mb-4 text-blue-500" size={28} />
-            <h3 className="text-xl font-bold">{t(title)}</h3>
-            <p
-              className={
-                darkMode ? "mt-3 text-slate-300" : "mt-3 text-slate-600"
-              }>
-              {t(description)}
-            </p>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ContactPage({ darkMode }: { darkMode: boolean }) {
-  const t = useTranslator();
-  return (
-    <div className="contact-page grid gap-8 lg:grid-cols-[1fr_0.8fr]">
-      <div
-        className={
-          darkMode
-            ? "rounded-3xl border border-slate-800 bg-slate-900 p-8"
-            : "rounded-3xl border border-slate-200 bg-white p-8 shadow-lg"
-        }>
-        <h1 className="text-3xl font-black">{t("Əlaqə")}</h1>
-        <p className={darkMode ? "mt-4 text-slate-300" : "mt-4 text-slate-600"}>
-          {t(
-            "Layihə ilə bağlı sual, təklif və əməkdaşlıq üçün bizimlə əlaqə saxlayın.",
-          )}
-        </p>
-        <div className="mt-8 space-y-4">
-          <div className="flex items-center gap-3">
-            <Mail size={18} className="text-blue-500" />{" "}
-            ismet.cahangirov@example.com
-          </div>
-          <div className="flex items-center gap-3">
-            <ShieldCheck size={18} className="text-blue-500" /> Telegram /
-            WhatsApp: +994 50 123 45 67
-          </div>
-        </div>
-      </div>
-
-      <div
-        className={
-          darkMode
-            ? "rounded-3xl border border-slate-800 bg-slate-900 p-8"
-            : "rounded-3xl border border-slate-200 bg-white p-8 shadow-lg"
-        }>
-        <h2 className="text-2xl font-bold">{t("Dərs təklifləri")}</h2>
-        <ul className="mt-4 space-y-3 text-sm text-slate-500">
-          <li>• {t("HTML/CSS/JS üzrə yeni dərslər")}</li>
-          <li>• {t("React və TypeScript praktiki tapşırıqlar")}</li>
-          <li>• {t("Real project-based learning")}</li>
-          <li>• {t("Admin panel və feedback sistemi")}</li>
-        </ul>
-      </div>
-    </div>
-  );
+    </section>
+  )
 }
 
 function LoginPage({ darkMode }: { darkMode: boolean }) {
-  const t = useTranslator();
-  const navigate = useNavigate();
-  const dispatch = useDispatch();
-  const [form, setForm] = useState({
-    email: "admin@ismet.dev",
-    password: "admin123",
-  });
-  const [login, { isLoading, error }] = useLoginMutation();
+  const locale = useLocale()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const dispatch = useDispatch()
+  const [form, setForm] = useState({ email: '', password: '' })
+  const [showPassword, setShowPassword] = useState(false)
+  const [errorMessage, setErrorMessage] = useState('')
+  const [login, { isLoading }] = useLoginMutation()
 
   const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const response = await login(form);
-    if ("error" in response) return;
-    const result = response.data;
-    dispatch(setCredentials({ token: result.token, user: result.user }));
-    navigate(result.user.role === "admin" ? "/dashboard" : "/courses");
-  };
+    event.preventDefault()
+    setErrorMessage('')
+    try {
+      const result = await login(form).unwrap()
+      dispatch(setCredentials({ token: result.token, user: result.user }))
+      const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname
+      const destination = result.user.role === 'admin'
+        ? from ?? '/dashboard'
+        : from && from !== '/dashboard' ? from : '/courses'
+      navigate(destination, { replace: true })
+    } catch (error) {
+      setErrorMessage(getApiErrorMessage(error, t(locale, 'loginFailed'), t(locale, 'apiUnavailable')))
+    }
+  }
 
   return (
-    <div className="auth-page mx-auto max-w-xl">
-      <form
-        onSubmit={submit}
-        className={
-          darkMode
-            ? "rounded-3xl border border-slate-800 bg-slate-900 p-8 shadow-2xl"
-            : "rounded-3xl border border-slate-200 bg-white p-8 shadow-2xl"
-        }>
-        <div className="mb-6 flex items-center gap-3">
-          <LogIn className="text-blue-500" size={28} />
-          <h1 className="text-3xl font-black">{t("Giriş")}</h1>
-        </div>
-        <div className="space-y-5">
+    <div className={`auth-page login-page${darkMode ? ' auth-dark' : ''}`}>
+      <form onSubmit={submit} className="auth-form">
+        <p className="eyebrow">{t(locale, 'welcomeBack')}</p>
+        <h1>{t(locale, 'login')}</h1>
+        <div className="auth-fields">
           <div>
-            <label className="mb-2 block text-sm font-medium">
-              {t("Email")}
-            </label>
-            <input
-              value={form.email}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
-              className="w-full rounded-2xl border border-slate-300 bg-transparent px-4 py-3 outline-none ring-0 focus:border-blue-500"
-              type="email"
-            />
+            <label htmlFor="login-email">{t(locale, 'email')}</label>
+            <input id="login-email" name="email" autoComplete="email" required type="email" aria-invalid={Boolean(errorMessage)} aria-describedby={errorMessage ? 'login-error' : undefined} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </div>
           <div>
-            <label className="mb-2 block text-sm font-medium">
-              {t("Şifrə")}
-            </label>
-            <input
-              value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
-              className="w-full rounded-2xl border border-slate-300 bg-transparent px-4 py-3 outline-none ring-0 focus:border-blue-500"
-              type="password"
-            />
+            <label htmlFor="login-password">{t(locale, 'password')}</label>
+            <div className="password-field">
+              <input id="login-password" name="password" autoComplete="current-password" required type={showPassword ? 'text' : 'password'} aria-invalid={Boolean(errorMessage)} aria-describedby={errorMessage ? 'login-error' : undefined} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+              <button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? t(locale, 'hidePassword') : t(locale, 'showPassword')} aria-pressed={showPassword}>
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
           </div>
-          {getRequestErrorMessage(error) && (
-            <p role="alert" className="text-sm text-red-500">
-              {getRequestErrorMessage(error)}
-            </p>
-          )}
-          <button
-            disabled={isLoading}
-            className="w-full rounded-full bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
-            {isLoading ? t("Gözləyin...") : t("Daxil ol")}
-          </button>
+          {errorMessage && <p id="login-error" className="form-error" role="alert">{errorMessage}</p>}
+          <button type="submit" disabled={isLoading} className="button button-primary auth-submit">{isLoading ? t(locale, 'waiting') : t(locale, 'signIn')}</button>
         </div>
-        <p
-          className={
-            darkMode
-              ? "mt-5 text-sm text-slate-300"
-              : "mt-5 text-sm text-slate-600"
-          }>
-          {t("Hesabınız yoxdur?")}{" "}
-          <NavLink to="/register" className="font-semibold text-blue-500">
-            {t("Qeydiyyatdan keçin")}
-          </NavLink>
-        </p>
+        <p className="auth-switch">{t(locale, 'noAccount')} <NavLink to="/register">{t(locale, 'registerLink')}</NavLink></p>
       </form>
     </div>
-  );
+  )
 }
 
 function RegisterPage({ darkMode }: { darkMode: boolean }) {
-  const t = useTranslator();
-  const navigate = useNavigate();
-  const dispatch = useDispatch();
-  const [form, setForm] = useState({ name: "", email: "", password: "" });
-  const [showPassword, setShowPassword] = useState(false);
-  const [register, { isLoading, error }] = useRegisterMutation();
-  const inputClass = darkMode
-    ? "w-full rounded-xl border border-slate-700 bg-slate-950/60 py-3 pl-11 pr-12 text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-blue-400 focus:ring-4 focus:ring-blue-500/10"
-    : "w-full rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-12 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10";
+  const locale = useLocale()
+  const navigate = useNavigate()
+  const dispatch = useDispatch()
+  const [form, setForm] = useState({ name: '', email: '', password: '' })
+  const [showPassword, setShowPassword] = useState(false)
+  const [errorMessage, setErrorMessage] = useState('')
+  const [register, { isLoading }] = useRegisterMutation()
 
   const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const response = await register(form);
-    if ("error" in response) return;
-    const result = response.data;
-    dispatch(setCredentials({ token: result.token, user: result.user }));
-    navigate("/courses");
-  };
+    event.preventDefault()
+    setErrorMessage('')
+    try {
+      const result = await register(form).unwrap()
+      dispatch(setCredentials({ token: result.token, user: result.user }))
+      navigate('/courses', { replace: true })
+    } catch (error) {
+      setErrorMessage(getApiErrorMessage(error, t(locale, 'registerFailed'), t(locale, 'apiUnavailable')))
+    }
+  }
 
   return (
-    <div className="auth-page mx-auto max-w-5xl">
-      <div
-        className={
-          darkMode
-            ? "grid overflow-hidden rounded-[2rem] border border-slate-800 bg-slate-900 shadow-2xl shadow-slate-950/30 lg:grid-cols-[0.9fr_1.1fr]"
-            : "grid overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-2xl shadow-slate-200/70 lg:grid-cols-[0.9fr_1.1fr]"
-        }>
-        <aside className="relative flex min-h-64 flex-col justify-between overflow-hidden bg-gradient-to-br from-blue-700 via-blue-600 to-cyan-500 p-7 text-white sm:p-10 lg:min-h-[610px]">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full border-[40px] border-white/10"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-28 -left-20 h-72 w-72 rounded-full bg-cyan-300/20 blur-2xl"
-          />
-          <div className="relative">
-            <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-white/20 bg-white/10 shadow-lg backdrop-blur">
-              <Sparkles size={23} />
-            </span>
-            <p className="mt-8 text-sm font-bold uppercase tracking-[0.2em] text-blue-100">
-              FRONDET
-            </p>
-            <h1 className="mt-3 max-w-sm text-3xl font-black leading-tight sm:text-4xl">
-              {t("Yeni bacarıqlarına bu gün başla.")}
-            </h1>
-            <p className="mt-4 max-w-md leading-7 text-blue-50">
-              {t(
-                "Öyrənmə yolunu qur, praktiki tapşırıqları həll et və inkişafını addım-addım gör.",
-              )}
-            </p>
+    <div className={`auth-register-page${darkMode ? ' auth-dark' : ''}`}>
+      <aside className="register-intro">
+        <p className="eyebrow">{t(locale, 'registerIntro')}</p>
+        <h1>{t(locale, 'buildYourPath')}</h1>
+        <ul>
+          <li>{t(locale, 'benefitLessons')}</li>
+          <li>{t(locale, 'benefitPractice')}</li>
+          <li>{t(locale, 'benefitFree')}</li>
+        </ul>
+      </aside>
+      <form onSubmit={submit} className="auth-form">
+        <h1>{t(locale, 'createAccount')}</h1>
+        <div className="auth-fields">
+          <div>
+            <label htmlFor="register-name">{t(locale, 'name')}</label>
+            <input id="register-name" name="name" autoComplete="name" required type="text" aria-invalid={Boolean(errorMessage)} aria-describedby={errorMessage ? 'register-error' : undefined} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </div>
-          <ul className="relative mt-8 space-y-3 text-sm font-medium text-blue-50">
-            {[
-              "Video dərslər və mühazirələr",
-              "Brauzerdə praktiki kod redaktoru",
-              "HTML, CSS, JavaScript və daha çox",
-            ].map((benefit) => (
-              <li key={benefit} className="flex items-center gap-3">
-                <CheckCircle2 size={17} className="shrink-0 text-cyan-200" />
-                {t(benefit)}
-              </li>
-            ))}
-          </ul>
-        </aside>
-
-        <form onSubmit={submit} className="p-6 sm:p-10 lg:p-12">
-          <div className="mb-8">
-            <span
-              className={
-                darkMode
-                  ? "inline-flex items-center gap-2 rounded-full bg-blue-400/10 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-blue-300"
-                  : "inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-blue-700"
-              }>
-              <UserPlus size={14} /> {t("Pulsuz hesab")}
-            </span>
-            <h2 className="mt-4 text-3xl font-black tracking-tight">
-              {t("Hesabını yarat")}
-            </h2>
-            <p
-              className={
-                darkMode
-                  ? "mt-2 text-sm text-slate-400"
-                  : "mt-2 text-sm text-slate-500"
-              }>
-              {t("Məlumatlarını daxil et və öyrənməyə başla.")}
-            </p>
+          <div>
+            <label htmlFor="register-email">{t(locale, 'email')}</label>
+            <input id="register-email" name="email" autoComplete="email" required type="email" aria-invalid={Boolean(errorMessage)} aria-describedby={errorMessage ? 'register-error' : undefined} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </div>
-
-          <div className="space-y-5">
-            <div>
-              <label
-                htmlFor="register-name"
-                className="mb-2 block text-sm font-semibold">
-                {t("Ad və soyad")}
-              </label>
-              <div className="relative">
-                <UserRound
-                  size={18}
-                  aria-hidden="true"
-                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  id="register-name"
-                  name="name"
-                  autoComplete="name"
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  className={inputClass}
-                  type="text"
-                  placeholder={t("Məsələn, Aysel Məmmədova")}
-                />
-              </div>
+          <div>
+            <label htmlFor="register-password">{t(locale, 'password')}</label>
+            <div className="password-field">
+              <input id="register-password" name="password" autoComplete="new-password" required type={showPassword ? 'text' : 'password'} aria-invalid={Boolean(errorMessage)} aria-describedby={errorMessage ? 'register-error' : undefined} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+              <button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? t(locale, 'hidePassword') : t(locale, 'showPassword')} aria-pressed={showPassword}>
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
             </div>
-            <div>
-              <label
-                htmlFor="register-email"
-                className="mb-2 block text-sm font-semibold">
-                {t("Email")}
-              </label>
-              <div className="relative">
-                <Mail
-                  size={18}
-                  aria-hidden="true"
-                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  id="register-email"
-                  name="email"
-                  autoComplete="email"
-                  required
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  className={inputClass}
-                  type="email"
-                  placeholder={t("sen@example.com")}
-                />
-              </div>
-            </div>
-            <div>
-              <label
-                htmlFor="register-password"
-                className="mb-2 block text-sm font-semibold">
-                {t("Şifrə")}
-              </label>
-              <div className="relative">
-                <LockKeyhole
-                  size={18}
-                  aria-hidden="true"
-                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  id="register-password"
-                  name="new-password"
-                  autoComplete="new-password"
-                  required
-                  value={form.password}
-                  onChange={(e) =>
-                    setForm({ ...form, password: e.target.value })
-                  }
-                  className={inputClass}
-                  type={showPassword ? "text" : "password"}
-                  placeholder={t("Şifrənizi daxil edin")}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className={
-                    darkMode
-                      ? "absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                      : "absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                  }
-                  aria-label={t(
-                    showPassword ? "Şifrəni gizlət" : "Şifrəni göstər",
-                  )}
-                  aria-pressed={showPassword}
-                  title={t(showPassword ? "Şifrəni gizlət" : "Şifrəni göstər")}>
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-              <p className="mt-2 text-xs text-slate-500">
-                {t("Hesabınızı qorumaq üçün güclü şifrə seçin.")}
-              </p>
-            </div>
-            {getRequestErrorMessage(error) && (
-              <p
-                role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-                {getRequestErrorMessage(error)}
-              </p>
-            )}
-            <button
-              disabled={isLoading}
-              className="group inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#d95f3c] px-5 py-3 font-bold text-white transition hover:bg-[#bd4d2e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d95f3c] disabled:cursor-not-allowed disabled:opacity-50">
-              {isLoading ? (
-                t("Qeydiyyat edilir...")
-              ) : (
-                <>
-                  {t("Hesab yarat")}{" "}
-                  <ArrowRight
-                    size={18}
-                    className="transition-transform group-hover:translate-x-1"
-                  />
-                </>
-              )}
-            </button>
           </div>
-
-          <p
-            className={
-              darkMode
-                ? "mt-7 border-t border-slate-800 pt-6 text-center text-sm text-slate-400"
-                : "mt-7 border-t border-slate-100 pt-6 text-center text-sm text-slate-500"
-            }>
-            {t("Artıq hesabınız var?")}{" "}
-            <NavLink
-              to="/login"
-              className="font-bold text-blue-500 transition hover:text-blue-600">
-              {t("Daxil olun")}
-            </NavLink>
-          </p>
-        </form>
-      </div>
+          {errorMessage && <p id="register-error" className="form-error" role="alert">{errorMessage}</p>}
+          <button type="submit" disabled={isLoading} className="button button-primary auth-submit">{isLoading ? t(locale, 'registering') : t(locale, 'createAccount')}</button>
+        </div>
+        <p className="auth-switch">{t(locale, 'haveAccount')} <NavLink to="/login">{t(locale, 'signInLink')}</NavLink></p>
+      </form>
     </div>
-  );
+  )
 }
 
 function DashboardPage({ darkMode }: { darkMode: boolean }) {
-  const t = useTranslator();
-  const auth = useSelector((state: RootState) => state.auth);
-  const { data } = useGetDashboardQuery(undefined, { skip: !auth.token });
+  const locale = useLocale()
+  const auth = useSelector((state: RootState) => state.auth)
+  const { data, isError, refetch } = useGetDashboardQuery(undefined, { skip: !auth.token })
 
   return (
-    <div className="dashboard-page space-y-8">
+    <div className="space-y-8 admin-dashboard">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-blue-500">
-            {t("Admin paneli")}
-          </p>
-          <h1 className="mt-2 text-3xl font-black">Salam, {auth.user?.name}</h1>
+          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-blue-500">{t(locale, 'dashboard')}</p>
+          <h1 className="mt-2 text-3xl font-black">{t(locale, 'adminWelcome')}</h1>
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      {isError && <DataNotice message={t(locale, 'dashboardLoadFailed')} onRetry={refetch} />}
+
+      <div className="dashboard-stats grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {(data?.stats ?? []).map((item: { label: string; value: string }) => (
-          <div
-            key={item.label}
-            className={
-              darkMode
-                ? "rounded-3xl border border-slate-800 bg-slate-900 p-6"
-                : "rounded-3xl border border-slate-200 bg-white p-6 shadow-lg"
-            }>
+          <div key={item.label} className={darkMode ? 'rounded-3xl border border-slate-800 bg-slate-900 p-6' : 'rounded-3xl border border-slate-200 bg-white p-6 shadow-lg'}>
             <p className="text-sm text-slate-500">{item.label}</p>
             <p className="mt-3 text-3xl font-black">{item.value}</p>
           </div>
         ))}
       </div>
 
-      <div
-        className={
-          darkMode
-            ? "rounded-3xl border border-slate-800 bg-slate-900 p-6"
-            : "rounded-3xl border border-slate-200 bg-white p-6 shadow-lg"
-        }>
-        <h2 className="text-2xl font-bold">{t("Son istifadəçilər")}</h2>
+      <div className={darkMode ? 'dashboard-users rounded-3xl border border-slate-800 bg-slate-900 p-6' : 'dashboard-users rounded-3xl border border-slate-200 bg-white p-6 shadow-lg'}>
+        <h2 className="text-2xl font-bold">{t(locale, 'recentUsers')}</h2>
         <div className="mt-5 space-y-3">
-          {(data?.recentUsers ?? []).map(
-            (user: {
-              id: string;
-              name: string;
-              email: string;
-              role: string;
-            }) => (
-              <div
-                key={user.id}
-                className="flex items-center justify-between rounded-2xl bg-slate-100 p-4 dark:bg-slate-800">
-                <div>
-                  <p className="font-semibold">{user.name}</p>
-                  <p className="text-sm text-slate-500">{user.email}</p>
-                </div>
-                <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold uppercase text-blue-700">
-                  {user.role}
-                </span>
+          {(data?.recentUsers ?? []).map((user: { id: string; name: string; email: string; role: string }) => (
+            <div key={user.id} className="flex items-center justify-between rounded-2xl bg-slate-100 p-4 dark:bg-slate-800">
+              <div>
+                <p className="font-semibold">{user.name}</p>
+                <p className="text-sm text-slate-500">{user.email}</p>
               </div>
-            ),
-          )}
+              <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold uppercase text-blue-700">{user.role}</span>
+            </div>
+          ))}
         </div>
       </div>
     </div>
-  );
+  )
 }
 
-export default App;
+export default App

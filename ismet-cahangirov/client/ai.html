@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="az">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#11142b">
+    <meta name="description" content="HTML, CSS və JavaScript barədə FRONDET AI müəllimindən soruş.">
+    <title>AI müəllim — FRONDET</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="stylesheet" href="/style.css">
+  </head>
+  <body data-page="ai">
+    <a class="skip-link" href="#main-content">Əsas məzmuna keç</a>
+    <div id="ambient-lights" class="ambient-lights" aria-hidden="true"><span class="ambient-blob blob-one"></span><span class="ambient-blob blob-two"></span><span class="ambient-blob blob-three"></span></div>
+    <header id="site-header"></header>
+    <main id="main-content" class="page-wrap ai-page">
+      <section class="page-heading ai-heading" data-reveal>
+        <p class="eyebrow"><span class="eyebrow-dot"></span> FRONDET AI müəllim</p>
+        <h1>Birlikdə <span class="text-gradient">aydınlaşdıraq.</span></h1>
+        <p>HTML, CSS və JavaScript barədə sualını ver. Cavablar Azərbaycan dilində, qısa və addım-addım olacaq.</p>
+      </section>
+      <section class="chat-panel glass-panel" data-reveal aria-label="AI müəllimlə söhbət">
+        <div class="chat-topbar">
+          <div class="teacher-avatar" aria-hidden="true">F</div>
+          <div><strong>FRONDET müəllim</strong><span><i class="online-dot"></i> Kömək etməyə hazırdır</span></div>
+          <button type="button" id="clear-chat" class="button button-quiet clear-chat">Söhbəti təmizlə</button>
+        </div>
+        <div id="lesson-context" class="lesson-context" hidden></div>
+        <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
+        <div id="typing-indicator" class="typing-indicator" aria-label="Müəllim cavab yazır" hidden><span></span><span></span><span></span></div>
+        <div class="quick-prompts" aria-label="Sürətli suallar">
+          <button type="button" class="quick-prompt" data-prompt="Bu mövzunu daha sadə dillə izah et.">Sadə izah et</button>
+          <button type="button" class="quick-prompt" data-prompt="Bu mövzu üçün kiçik bir kod nümunəsi göstər və addım-addım izah et.">Nümunə göstər</button>
+        </div>
+        <form id="chat-form" class="chat-form">
+          <label class="sr-only" for="chat-input">AI müəllimə mesaj yaz</label>
+          <textarea id="chat-input" maxlength="4000" rows="2" placeholder="Sualını bura yaz..." required></textarea>
+          <button id="send-chat" class="button button-primary send-button" type="submit" aria-label="Mesajı göndər"><span>Göndər</span><span aria-hidden="true">↑</span></button>
+        </form>
+        <p class="chat-note">Cavablar öyrənməyə kömək üçündür. Kodunu işə salmazdan əvvəl özün də yoxla.</p>
+      </section>
+    </main>
+    <footer id="site-footer"></footer>
+    <script type="module" src="/script.js"></script>
+  </body>
+</html>

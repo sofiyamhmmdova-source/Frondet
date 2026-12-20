@@ -1,17 +1,112 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="az">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f7f5f0" />
-    <meta name="description" content="FRONDET — HTML, CSS, JavaScript ve React oyrenmek ucun praktik platforma." />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@1,500;1,600&display=swap" rel="stylesheet" />
-    <title>FRONDET — oyren, qur, inkisaf et</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#11142b">
+    <meta name="description" content="Frontend dərslərini Azərbaycan dilində və tam pulsuz öyrən. Kodu yaz, nəticəni dərhal gör.">
+    <title>FRONDET — Frontend öyrən, kodu sına</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="stylesheet" href="/style.css">
   </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+  <body data-page="home">
+    <a class="skip-link" href="#main-content">Əsas məzmuna keç</a>
+    <div id="ambient-lights" class="ambient-lights" aria-hidden="true">
+      <span class="ambient-blob blob-one"></span>
+      <span class="ambient-blob blob-two"></span>
+      <span class="ambient-blob blob-three"></span>
+    </div>
+    <header id="site-header"></header>
+    <main id="main-content" class="page-wrap home-page">
+      <section class="hero-section" data-reveal>
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot"></span> Azərbaycan dilində · Tam pulsuz</p>
+          <h1>Öyrən. <span class="headline-accent">Qur.</span><br>Öz yolunu aç.</h1>
+          <p class="hero-lead">Frontend dərslərini addım-addım öyrən, kodunu yaz və nəticəni dərhal gör.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="/lessons.html">Dərslərə başla <span aria-hidden="true">→</span></a>
+            <a class="button button-quiet" href="/about.html">FRONDET haqqında</a>
+          </div>
+          <div class="hero-proof"><span class="proof-mark" aria-hidden="true">✓</span> Dərslər hamıya açıqdır, qeydiyyat tələb olunmur</div>
+        </div>
+        <div class="hero-visual">
+          <div class="visual-glow" aria-hidden="true"></div>
+          <img class="learning-art" src="/images/home-learning-tech.png" width="1075" height="768" alt="HTML, CSS, JavaScript və React mövzularını göstərən proqramlaşdırma illüstrasiyası" fetchpriority="high">
+          <div class="floating-code glass-panel">
+            <span class="code-window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <code><span class="code-token-tag">&lt;h1&gt;</span>Salam, dünya!<span class="code-token-tag">&lt;/h1&gt;</span></code>
+            <span class="code-status"><i></i> Nəticə hazırdır</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="home-preview glass-panel" data-reveal aria-labelledby="preview-title">
+        <div class="section-copy">
+          <p class="eyebrow">Öyrənərkən sına</p>
+          <h2 id="preview-title">Kodu yaz.<br><span class="text-gradient">Dəyişiklikləri gör.</span></h2>
+          <p>Dərslərdə HTML, CSS və JavaScript nümunələrini redaktorda sınayıb nəticəni ayrıca pəncərədə izləyə bilərsən.</p>
+          <a class="text-link" href="/lesson.html?id=html-structure">İlk dərsə bax <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="preview-card">
+          <div class="preview-toolbar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>canlı nümunə</span><span class="preview-live"><i></i> aktiv</span></div>
+          <pre class="preview-code"><code><span class="code-token-tag">&lt;button</span> <span class="code-token-attr">class</span>=<span class="code-token-string">"salam"</span><span class="code-token-tag">&gt;</span>
+  Sına
+<span class="code-token-tag">&lt;/button&gt;</span>
+
+<span class="code-token-selector">.salam</span> {
+  <span class="code-token-prop">background</span>: <span class="code-token-string">#43d9c5</span>;
+  <span class="code-token-prop">border-radius</span>: <span class="code-token-string">12px</span>;
+}</code></pre>
+          <div class="preview-result">
+            <span class="result-label">Nəticə pəncərəsi</span>
+            <button type="button" class="demo-button" id="demo-button">Sına</button>
+            <span id="demo-feedback" class="demo-feedback" role="status">Düyməni sına</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="benefits-section" data-reveal aria-labelledby="benefits-title">
+        <div class="section-heading">
+          <div><p class="eyebrow">Sadə və praktik</p><h2 id="benefits-title">Öyrənmək üçün lazım olan hər şey</h2></div>
+          <p>Nəzəriyyə ilə kifayətlənmə — öyrəndiyini dərhal kodda tətbiq et.</p>
+        </div>
+        <div class="benefit-grid">
+          <article class="benefit-card glass-panel">
+            <span class="benefit-number">01</span><span class="benefit-icon" aria-hidden="true">⌘</span>
+            <h3>Öz tempində öyrən</h3><p>Mövzuları istədiyin vaxt aç, başa düşmədiyin hissəyə yenidən qayıt.</p>
+          </article>
+          <article class="benefit-card glass-panel">
+            <span class="benefit-number">02</span><span class="benefit-icon" aria-hidden="true">&lt;/&gt;</span>
+            <h3>Kodu elə indi sına</h3><p>Redaktorda yaz, işə sal və brauzerdə nəticənin necə dəyişdiyini gör.</p>
+          </article>
+          <article class="benefit-card glass-panel">
+            <span class="benefit-number">03</span><span class="benefit-icon" aria-hidden="true">✦</span>
+            <h3>İrəliləyişini izlə</h3><p>Tamamladığın dərslər bu brauzerdə yadda qalır. Növbəti dəfə qaldığın yerdən davam et.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="lesson-preview-section" data-reveal aria-labelledby="lesson-preview-title">
+        <div class="section-heading">
+          <div><p class="eyebrow">Tədris proqramı</p><h2 id="lesson-preview-title">Öyrənmə yolunu seç</h2></div>
+          <a class="text-link" href="/lessons.html">Bütün dərslər <span aria-hidden="true">→</span></a>
+        </div>
+        <div id="home-lesson-preview" class="home-lesson-list" aria-live="polite"></div>
+      </section>
+
+      <section class="ai-promo glass-panel" data-reveal aria-labelledby="ai-promo-title">
+        <div class="ai-promo-orbit" aria-hidden="true"><span>AI</span></div>
+        <div class="ai-promo-copy"><p class="eyebrow">Öyrənərkən kömək</p><h2 id="ai-promo-title">Sualın varsa,<br><span class="text-gradient">FRONDET AI yanındadır.</span></h2><p>HTML, CSS və JavaScript mövzularını Azərbaycan dilində soruş. Müəllim əvvəlcə istiqamət verəcək.</p></div>
+        <a class="button button-primary" href="/ai.html">AI müəllimə keç <span aria-hidden="true">↗</span></a>
+      </section>
+      <section class="home-progress glass-panel" data-reveal aria-label="Öyrənmə irəliləyişi">
+        <div><p class="eyebrow">Bu brauzerdə</p><h2>İrəliləyişin</h2><p id="home-progress-copy">Tamamladığın dərslər burada görünəcək.</p></div>
+        <div class="progress-track" role="progressbar" aria-label="Dərslərin tamamlanma faizi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="home-progress-bar"></span></div>
+        <strong id="home-progress-value">0%</strong>
+      </section>
+    </main>
+    <footer id="site-footer"></footer>
+    <noscript>FRONDET-dən istifadə etmək üçün brauzerində JavaScript-i aktiv et.</noscript>
+    <script type="module" src="/script.js"></script>
   </body>
 </html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="az">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#11142b">
+    <meta name="description" content="FRONDET-in HTML, CSS və JavaScript dərslərinə bax.">
+    <title>Dərslər — FRONDET</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="stylesheet" href="/style.css">
+  </head>
+  <body data-page="lessons">
+    <a class="skip-link" href="#main-content">Əsas məzmuna keç</a>
+    <div id="ambient-lights" class="ambient-lights" aria-hidden="true"><span class="ambient-blob blob-one"></span><span class="ambient-blob blob-two"></span><span class="ambient-blob blob-three"></span></div>
+    <header id="site-header"></header>
+    <main id="main-content" class="page-wrap catalog-page">
+      <section class="page-heading" data-reveal>
+        <p class="eyebrow"><span class="eyebrow-dot"></span> Öyrənmə proqramı</p>
+        <h1>Dərsini seç.<br><span class="text-gradient">Öz yolunla irəlilə.</span></h1>
+        <p>HTML-dən başlayıb JavaScript, React və TypeScript-ə qədər. Mövzuları istədiyin ardıcıllıqla öyrən.</p>
+      </section>
+      <section class="catalog-tools glass-panel" data-reveal aria-label="Dərsləri axtar və süzgəcdən keçir">
+        <label class="search-field"><span class="search-icon" aria-hidden="true">⌕</span><span class="sr-only">Dərs axtar</span><input id="lesson-search" type="search" placeholder="Dərs və ya mövzu axtar..." autocomplete="off"></label>
+        <label class="filter-field"><span class="sr-only">Səviyyəyə görə süzgəc</span><select id="level-filter"><option value="all">Bütün səviyyələr</option><option value="Başlanğıc">Başlanğıc</option><option value="Orta">Orta</option><option value="İrəli">İrəli</option></select></label>
+        <span id="lesson-count" class="catalog-count" aria-live="polite"></span>
+      </section>
+      <section class="catalog-progress glass-panel" data-reveal aria-label="Dərs irəliləyişi">
+        <div><strong>İrəliləyişin</strong><span id="catalog-progress-copy">0 dərs tamamlanıb</span></div>
+        <div class="progress-track" role="progressbar" aria-label="Dərslərin tamamlanma faizi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="catalog-progress-bar"></span></div>
+        <strong id="catalog-progress-value">0%</strong>
+      </section>
+      <div id="lesson-grid" class="lesson-grid" aria-live="polite"></div>
+      <p id="empty-lessons" class="empty-state glass-panel" hidden>Axtarışa uyğun dərs tapılmadı. Başqa söz yoxla.</p>
+    </main>
+    <footer id="site-footer"></footer>
+    <noscript>Dərslər siyahısını görmək üçün JavaScript-i aktiv et.</noscript>
+    <script type="module" src="/script.js"></script>
+  </body>
+</html>

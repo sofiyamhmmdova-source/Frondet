@@ -1,12 +1,19 @@
 import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const clientRoot = fileURLToPath(new URL('.', import.meta.url))
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  server: {
-    proxy: {
-      '/api': 'http://localhost:5000',
+  build: {
+    rollupOptions: {
+      input: {
+        index: resolve(clientRoot, 'index.html'),
+        lessons: resolve(clientRoot, 'lessons.html'),
+        lesson: resolve(clientRoot, 'lesson.html'),
+        ai: resolve(clientRoot, 'ai.html'),
+        about: resolve(clientRoot, 'about.html'),
+      },
     },
   },
 })
